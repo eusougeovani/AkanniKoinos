@@ -6,12 +6,13 @@
    ========================================================================== */
 
 const firebaseConfig = {
-    apiKey: "SUA_API_KEY",
-    authDomain: "SEU_PROJETO.firebaseapp.com",
-    projectId: "SEU_PROJETO",
-    storageBucket: "SEU_PROJETO.appspot.com",
-    messagingSenderId: "SEU_SENDER_ID",
-    appId: "SEU_APP_ID"
+    apiKey: "AIzaSyDN_DFp4lbO2LPNcY2h8TMuM7-MyqkyoVE",
+    authDomain: "akannikoinos.firebaseapp.com",
+    projectId: "akannikoinos",
+    storageBucket: "akannikoinos.firebasestorage.app",
+    messagingSenderId: "245687293846",
+    appId: "1:245687293846:web:4db1d23e51703b703c2fb7",
+    measurementId: "G-P4GMBVV23L"
 };
 
 firebase.initializeApp(firebaseConfig);
