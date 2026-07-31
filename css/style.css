@@ -570,6 +570,13 @@ input[data-money] {
     display: flex;
     align-items: center;
     gap: 14px;
+    position: relative;
+}
+
+.topbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
 }
 
 .icon-btn {
@@ -606,6 +613,10 @@ input[data-money] {
     display: block;
 }
 
+.icon-btn .ctrl-label {
+    display: none;
+}
+
 .profile-chip {
     display: flex;
     align-items: center;
@@ -614,6 +625,11 @@ input[data-money] {
     border-radius: 999px;
     background: var(--bg-surface-2);
     border: 1px solid var(--border-color);
+    cursor: pointer;
+}
+
+.profile-chip:hover {
+    border-color: var(--mint-dim);
 }
 
 .profile-chip img,
@@ -641,6 +657,13 @@ input[data-money] {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.profile-chip .chip-caret {
+    display: none;
+    color: var(--text-tertiary);
+    transition: transform var(--transition);
+    flex-shrink: 0;
 }
 
 .content {
@@ -1758,8 +1781,65 @@ tbody tr:last-child td {
         font-size: 16px;
     }
 
-    .period-select select {
+    /* Dropdown: mês/ano, alertas e logout ficam escondidos atrás do avatar */
+    .topbar-controls {
+        display: none;
+        position: absolute;
+        top: 56px;
+        right: 0;
+        z-index: 70;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-md);
+        padding: 14px;
+        min-width: 240px;
+        box-shadow: var(--shadow-lift);
+    }
+
+    .topbar-controls.show {
+        display: flex;
+    }
+
+    .topbar-controls .period-select {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .topbar-controls .period-select select {
         font-size: 12px;
+    }
+
+    .topbar-controls .icon-btn {
+        width: 100%;
+        height: auto;
+        border-radius: var(--radius-sm);
+        justify-content: flex-start;
+        gap: 10px;
+        padding: 10px 12px;
+    }
+
+    .topbar-controls .icon-btn .ctrl-label {
+        display: inline;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-primary);
+    }
+
+    .topbar-controls .icon-btn .dot {
+        position: static;
+        margin-left: auto;
+        border: none;
+    }
+
+    .profile-chip .chip-caret {
+        display: block;
+    }
+
+    .profile-chip.open .chip-caret {
+        transform: rotate(180deg);
     }
 
     .profile-chip .uname {

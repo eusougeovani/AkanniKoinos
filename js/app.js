@@ -124,6 +124,19 @@ const App = {
         } else {
             $('#avatarFallback').textContent = initials(user.displayName || user.email);
         }
+
+        // No mobile, o chip do perfil abre um dropdown com período, alertas e logout
+        $('#profileChip').addEventListener('click', (e) => {
+            e.stopPropagation();
+            $('#profileChip').classList.toggle('open');
+            $('#topbarControls').classList.toggle('show');
+        });
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#topbarControls') && !e.target.closest('#profileChip')) {
+                $('#profileChip').classList.remove('open');
+                $('#topbarControls').classList.remove('show');
+            }
+        });
     },
 
     // ---- Settings ----------------------------------------------------------

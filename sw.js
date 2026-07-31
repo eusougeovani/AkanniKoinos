@@ -4,7 +4,7 @@
    Requisições ao Firebase/CDNs externos passam direto para a rede.
    ========================================================================== */
 
-const CACHE_NAME = 'akanni-koinos-v1';
+const CACHE_NAME = 'akanni-koinos-v2';
 const APP_SHELL = [
     '/',
     '/index.html',

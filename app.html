@@ -143,41 +143,49 @@
                         </svg>
                     </button>
                     <h2 class="page-title" id="pageTitle">Dashboard</h2>
-                    <div class="period-select">
-                        <button id="prevMonthBtn" title="Mês anterior">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M15 18l-6-6 6-6" />
-                            </svg>
-                        </button>
-                        <select id="monthSelect"></select>
-                        <select id="yearSelect"></select>
-                        <button id="nextMonthBtn" title="Próximo mês">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M9 18l6-6-6-6" />
-                            </svg>
-                        </button>
-                    </div>
                 </div>
                 <div class="topbar-right">
-                    <button class="icon-btn" id="notifBtn" title="Notificações">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                            <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-                        </svg>
-                        <span class="dot" id="notifDot"></span>
-                    </button>
-                    <div class="profile-chip" id="profileChip">
-                        <div class="avatar-fallback" id="avatarFallback">--</div>
-                        <span class="uname" id="uName">Carregando…</span>
+                    <div class="topbar-controls" id="topbarControls">
+                        <div class="period-select">
+                            <button id="prevMonthBtn" title="Mês anterior">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M15 18l-6-6 6-6" />
+                                </svg>
+                            </button>
+                            <select id="monthSelect"></select>
+                            <select id="yearSelect"></select>
+                            <button id="nextMonthBtn" title="Próximo mês">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M9 18l6-6-6-6" />
+                                </svg>
+                            </button>
+                        </div>
+                        <button class="icon-btn" id="notifBtn" title="Notificações">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+                            </svg>
+                            <span class="dot" id="notifDot"></span>
+                            <span class="ctrl-label">Alertas de gastos</span>
+                        </button>
+                        <button class="icon-btn" id="topbarLogoutBtn" title="Sair">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                                <path d="M16 17l5-5-5-5M21 12H9" />
+                            </svg>
+                            <span class="ctrl-label">Sair</span>
+                        </button>
                     </div>
-                    <button class="icon-btn" id="topbarLogoutBtn" title="Sair">
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                            <path d="M16 17l5-5-5-5M21 12H9" />
+                    <button class="profile-chip" id="profileChip">
+                        <span class="avatar-fallback" id="avatarFallback">--</span>
+                        <span class="uname" id="uName">Carregando…</span>
+                        <svg class="chip-caret" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M6 9l6 6 6-6" />
                         </svg>
                     </button>
                 </div>
