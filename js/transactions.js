@@ -1,0 +1,234 @@
+/* ==========================================================================
+   TRANSACTIONS — listagem, filtros, busca e modal de criação/edição
+   ========================================================================== */
+
+const Transactions = {
+    filters: { search: '', type: 'all', category: '', method: '', status: '' },
+    editingId: null,
+
+    init() {
+        $('#newTxBtn').addEventListener('click', () => this.openModal());
+        $('#txModalClose').addEventListener('click', () => this.closeModal());
+        $('#txCancelBtn').addEventListener('click', () => this.closeModal());
+        $('#txModalOverlay').addEventListener('click', (e) => { if (e.target.id === 'txModalOverlay') this.closeModal(); });
+
+        $$('#txModalOverlay [data-type]').forEach(btn => {
+            btn.addEventListener('click', () => this.setType(btn.dataset.type));
+        });
+        $$('.method-opt').forEach(btn => {
+            btn.addEventListener('click', () => {
+                $$('.method-opt').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+            });
+        });
+        $('#txHasInstallments').addEventListener('change', (e) => {
+            $('#txInstallmentCount').disabled = !e.target.checked;
+        });
+        $('#txSaveBtn').addEventListener('click', () => this.save());
+        $('#txDeleteBtn').addEventListener('click', () => this.remove());
+
+        $('#txSearch').addEventListener('input', debounce((e) => {
+            this.filters.search = e.target.value.trim().toLowerCase();
+            this.render();
+        }, 200));
+
+        $('#txTypeToggle').addEventListener('click', (e) => {
+            const btn = e.target.closest('button');
+            if (!btn) return;
+            $$('#txTypeToggle button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            this.filters.type = btn.dataset.val;
+            this.render();
+        });
+        $('#txCategoryFilter').addEventListener('change', (e) => { this.filters.category = e.target.value; this.render(); });
+        $('#txMethodFilter').addEventListener('change', (e) => { this.filters.method = e.target.value; this.render(); });
+        $('#txStatusFilter').addEventListener('change', (e) => { this.filters.status = e.target.value; this.render(); });
+
+        $('#txTableBody').addEventListener('click', (e) => {
+            const editBtn = e.target.closest('[data-edit]');
+            if (editBtn) this.openModal(editBtn.dataset.edit);
+        });
+    },
+
+    populateCategorySelects() {
+        const cats = Store.state.profile.categories || DEFAULT_CATEGORIES;
+        const filterSel = $('#txCategoryFilter');
+        const modalSel = $('#txCategory');
+        const budgetSel = $('#budgetCategory');
+        const currentFilter = filterSel.value;
+
+        filterSel.innerHTML = '<option value="">Categoria</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        filterSel.value = currentFilter;
+        modalSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        if (budgetSel) budgetSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    },
+
+    setType(type) {
+        $$('#txModalOverlay [data-type]').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+        const isExpense = type === 'expense';
+        $('#txExpenseTypeGroup').classList.toggle('hidden-block', !isExpense);
+        $('#txMethodGroup').classList.toggle('hidden-block', !isExpense);
+        $('#txInstallmentGroup').classList.toggle('hidden-block', !isExpense);
+        $('#txStatusGroup').classList.toggle('hidden-block', !isExpense);
+    },
+
+    openModal(id = null) {
+        this.editingId = id;
+        this.populateCategorySelects();
+        $('#txId').value = id || '';
+        $('#txDeleteBtn').classList.toggle('hidden-block', !id);
+
+        if (id) {
+            const tx = Store.state.transactions.find(t => t.id === id);
+            if (!tx) return;
+            $('#txModalTitle').textContent = 'Editar transação';
+            this.setType(tx.type);
+            $('#txDesc').value = tx.description || '';
+            $('#txAmount').value = tx.amount || '';
+            $('#txDate').value = tx.date || todayISO();
+            $('#txCategory').value = tx.category || '';
+            $('#txExpenseType').value = tx.expenseType || 'essential';
+            $('#txStatus').value = tx.status || 'paid';
+            $$('.method-opt').forEach(b => b.classList.toggle('active', b.dataset.method === tx.paymentMethod));
+            $('#txHasInstallments').checked = false;
+            $('#txHasInstallments').closest('.form-row').classList.toggle('hidden-block', !!(tx.installments && tx.installments.total > 1));
+            $('#txInstallmentCount').disabled = true;
+        } else {
+            $('#txModalTitle').textContent = 'Nova transação';
+            this.setType('income');
+            $('#txDesc').value = '';
+            $('#txAmount').value = '';
+            $('#txDate').value = todayISO();
+            $('#txExpenseType').value = 'essential';
+            $('#txStatus').value = 'paid';
+            $('#txHasInstallments').checked = false;
+            $('#txInstallmentCount').value = 2;
+            $('#txInstallmentCount').disabled = true;
+            $('#txInstallmentGroup').classList.remove('hidden-block');
+            $$('.method-opt').forEach((b, i) => b.classList.toggle('active', i === 0));
+        }
+        $('#txModalOverlay').classList.add('show');
+    },
+
+    closeModal() {
+        $('#txModalOverlay').classList.remove('show');
+        this.editingId = null;
+    },
+
+    async save() {
+        const type = $('#txModalOverlay .type-toggle button.active').dataset.type;
+        const description = $('#txDesc').value.trim();
+        const amount = parseFloat($('#txAmount').value);
+        const date = $('#txDate').value;
+        const category = $('#txCategory').value;
+
+        if (!description || !amount || amount <= 0 || !date || !category) {
+            toast('Preencha descrição, valor, data e categoria.', 'error');
+            return;
+        }
+
+        const payload = { type, description, amount, date, category };
+
+        if (type === 'expense') {
+            payload.expenseType = $('#txExpenseType').value;
+            payload.paymentMethod = ($('.method-opt.active') || {}).dataset ? $('.method-opt.active').dataset.method : 'PIX';
+            payload.status = $('#txStatus').value;
+            const hasInstallments = $('#txHasInstallments').checked;
+            payload.installments = hasInstallments ? { total: parseInt($('#txInstallmentCount').value, 10) || 2 } : null;
+        } else {
+            payload.expenseType = null;
+            payload.paymentMethod = null;
+            payload.status = 'paid';
+            payload.installments = null;
+        }
+
+        const btn = $('#txSaveBtn');
+        setButtonLoading(btn, true, 'Salvando…');
+        try {
+            if (this.editingId) {
+                await Store.updateTransaction(this.editingId, payload);
+                toast('Transação atualizada.');
+            } else {
+                await Store.addTransaction(payload);
+                toast('Transação adicionada.');
+            }
+            this.closeModal();
+        } catch (err) {
+            console.error(err);
+            toast('Erro ao salvar transação.', 'error');
+        } finally {
+            setButtonLoading(btn, false);
+        }
+    },
+
+    async remove() {
+        if (!this.editingId) return;
+        if (!confirm('Excluir esta transação?')) return;
+        try {
+            await Store.deleteTransaction(this.editingId);
+            toast('Transação excluída.');
+            this.closeModal();
+        } catch (err) {
+            console.error(err);
+            toast('Erro ao excluir.', 'error');
+        }
+    },
+
+    filteredList() {
+        const { search, type, category, method, status } = this.filters;
+        const y = Store.state.selectedYear, m = Store.state.selectedMonth;
+        return Store.transactionsForMonth(y, m).filter(t => {
+            if (type !== 'all' && t.type !== type) return false;
+            if (category && t.category !== category) return false;
+            if (method && t.paymentMethod !== method) return false;
+            if (status && t.status !== status) return false;
+            if (search) {
+                const hay = `${t.description} ${t.category}`.toLowerCase();
+                if (!hay.includes(search)) return false;
+            }
+            return true;
+        });
+    },
+
+    render() {
+        this.populateCategorySelects();
+        const list = this.filteredList();
+        const tbody = $('#txTableBody');
+
+        if (list.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:40px; color:var(--text-tertiary)">Nenhuma transação encontrada para este período/filtro.</td></tr>`;
+        } else {
+            tbody.innerHTML = list.map(t => {
+                const installTag = t.installments && t.installments.total > 1
+                    ? ` · ${t.installments.current}/${t.installments.total}`
+                    : '';
+                return `
+        <tr>
+          <td>
+            <div class="tx-desc">
+              <span class="tx-bar ${t.type}"></span>
+              <div class="tx-main">
+                <strong>${escapeHtml(t.description)}</strong>
+                <span>${t.type === 'expense' ? (EXPENSE_TYPE_LABELS[t.expenseType] || '') : 'Receita'}${installTag}</span>
+              </div>
+            </div>
+          </td>
+          <td>${escapeHtml(t.category)}</td>
+          <td>${t.paymentMethod ? escapeHtml(t.paymentMethod) : '—'}</td>
+          <td>${formatDateBR(t.date)}</td>
+          <td>${t.type === 'expense' ? `<span class="pill ${t.status}">${t.status === 'paid' ? 'Pago' : 'Pendente'}</span>` : '<span class="pill paid">Recebido</span>'}</td>
+          <td class="amount-cell num ${t.type}">${t.type === 'income' ? '+' : '-'} ${formatBRL(t.amount)}</td>
+          <td>
+            <div class="row-actions">
+              <button data-edit="${t.id}" title="Editar">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              </button>
+            </div>
+          </td>
+        </tr>`;
+            }).join('');
+        }
+
+        $('#txCount').textContent = `${list.length} transaç${list.length === 1 ? 'ão' : 'ões'}`;
+    },
+};

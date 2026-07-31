@@ -1,0 +1,169 @@
+/* ==========================================================================
+   APP — inicialização, navegação entre views, seletor de período e settings
+   ========================================================================== */
+
+const PAGE_TITLES = {
+    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia',
+    alerts: 'Alertas de gastos', reports: 'Relatórios', import: 'Importar CSV', settings: 'Configurações',
+};
+
+const App = {
+    started: false,
+
+    start(user) {
+        if (this.started) return;
+        this.started = true;
+
+        Store.init(user.uid);
+        this.setupSidebar();
+        this.setupNav();
+        this.setupPeriodSelector();
+        this.setupProfileChip(user);
+
+        Transactions.init();
+        Goals.init();
+        Alerts.init();
+        Reports.init();
+        CsvImport.init();
+
+        Store.subscribe((state) => this.renderAll(state));
+
+        // primeira renderização assim que os dados chegarem (mesmo vazios)
+        setTimeout(() => {
+            $('#bootLoader').style.display = 'none';
+            $('#appShell').style.display = 'grid';
+            this.renderAll(Store.state);
+        }, 300);
+    },
+
+    renderAll(state) {
+        Dashboard.render();
+        Transactions.render();
+        Goals.render();
+        Alerts.render();
+        this.renderSettings(state);
+    },
+
+    // ---- Sidebar --------------------------------------------------------
+    setupSidebar() {
+        $('#collapseBtn').addEventListener('click', () => {
+            $('#appShell').classList.toggle('collapsed');
+        });
+    },
+
+    setupNav() {
+        $$('.nav-item').forEach(item => {
+            item.addEventListener('click', (e) => {
+                e.preventDefault();
+                const view = item.dataset.view;
+                $$('.nav-item').forEach(n => n.classList.remove('active'));
+                item.classList.add('active');
+                $$('.view').forEach(v => v.classList.remove('active'));
+                $(`#view-${view}`).classList.add('active');
+                $('#pageTitle').textContent = PAGE_TITLES[view] || 'Akanni Koinos';
+            });
+        });
+    },
+
+    // ---- Seletor de mês/ano ----------------------------------------------
+    setupPeriodSelector() {
+        const monthSel = $('#monthSelect');
+        const yearSel = $('#yearSelect');
+        const months = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+        monthSel.innerHTML = months.map((m, i) => `<option value="${i}">${m}</option>`).join('');
+
+        const currentYear = new Date().getFullYear();
+        const years = [];
+        for (let y = currentYear - 4; y <= currentYear + 1; y++) years.push(y);
+        yearSel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+
+        monthSel.value = Store.state.selectedMonth;
+        yearSel.value = Store.state.selectedYear;
+
+        const apply = () => {
+            Store.state.selectedMonth = parseInt(monthSel.value, 10);
+            Store.state.selectedYear = parseInt(yearSel.value, 10);
+            this.renderAll(Store.state);
+        };
+        monthSel.addEventListener('change', apply);
+        yearSel.addEventListener('change', apply);
+
+        $('#prevMonthBtn').addEventListener('click', () => {
+            let m = Store.state.selectedMonth - 1, y = Store.state.selectedYear;
+            if (m < 0) { m = 11; y -= 1; }
+            Store.state.selectedMonth = m; Store.state.selectedYear = y;
+            monthSel.value = m; yearSel.value = y;
+            this.renderAll(Store.state);
+        });
+        $('#nextMonthBtn').addEventListener('click', () => {
+            let m = Store.state.selectedMonth + 1, y = Store.state.selectedYear;
+            if (m > 11) { m = 0; y += 1; }
+            Store.state.selectedMonth = m; Store.state.selectedYear = y;
+            monthSel.value = m; yearSel.value = y;
+            this.renderAll(Store.state);
+        });
+    },
+
+    // ---- Perfil / topbar ----------------------------------------------------
+    setupProfileChip(user) {
+        $('#uName').textContent = user.displayName || user.email;
+        if (user.photoURL) {
+            $('#avatarFallback').outerHTML = `<img src="${user.photoURL}" id="avatarFallback" alt="">`;
+        } else {
+            $('#avatarFallback').textContent = initials(user.displayName || user.email);
+        }
+
+        // Cofre: clique abre um ajuste rápido de depósito/retirada
+        document.addEventListener('click', (e) => {
+            const card = e.target.closest('.stat-card');
+            if (card && card.querySelector('#statVault')) {
+                this.promptVaultAdjust();
+            }
+        });
+    },
+
+    async promptVaultAdjust() {
+        const raw = prompt('Ajustar Cofre — informe o valor (use negativo para retirar). Ex: 100 ou -50');
+        if (raw === null) return;
+        const delta = parseFloat(raw.replace(',', '.'));
+        if (isNaN(delta) || delta === 0) { toast('Valor inválido.', 'error'); return; }
+        try {
+            await Store.adjustVault(delta);
+            toast(delta > 0 ? 'Depósito no cofre registrado.' : 'Retirada do cofre registrada.');
+        } catch (err) {
+            console.error(err);
+            toast('Erro ao ajustar o cofre.', 'error');
+        }
+    },
+
+    // ---- Settings ----------------------------------------------------------
+    renderSettings(state) {
+        if (!$('#settingsName')) return;
+        if (document.activeElement !== $('#settingsName')) $('#settingsName').value = state.profile.name || '';
+        $('#settingsEmail').value = state.profile.email || '';
+        if (document.activeElement !== $('#settingsCategories')) {
+            $('#settingsCategories').value = (state.profile.categories || []).join(', ');
+        }
+
+        if (!this._settingsBound) {
+            this._settingsBound = true;
+            $('#saveSettingsBtn').addEventListener('click', async () => {
+                const name = $('#settingsName').value.trim();
+                const categories = $('#settingsCategories').value.split(',').map(c => c.trim()).filter(Boolean);
+                const btn = $('#saveSettingsBtn');
+                setButtonLoading(btn, true, 'Salvando…');
+                try {
+                    await Store.updateProfile({ name, categories: categories.length ? categories : DEFAULT_CATEGORIES });
+                    toast('Configurações salvas.');
+                } catch (err) {
+                    console.error(err);
+                    toast('Erro ao salvar configurações.', 'error');
+                } finally {
+                    setButtonLoading(btn, false);
+                }
+            });
+        }
+    },
+};
+
+window.App = App;

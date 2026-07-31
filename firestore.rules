@@ -1,0 +1,72 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Documento raiz do usuário — nome, e-mail, categorias, saldo do cofre
+    match /users/{userId} {
+      allow read, update: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserDoc();
+      allow delete: if false; // exclusão de conta deve passar por Cloud Function/console, não pelo client
+
+      // Transações (receitas e despesas)
+      match /transactions/{txId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTransaction();
+        allow update: if isOwner(userId) && isValidTransaction();
+      }
+
+      // Metas de economia
+      match /goals/{goalId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidGoal();
+      }
+
+      // Limites de gasto por categoria (alertas)
+      match /budgets/{budgetId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidBudget();
+      }
+    }
+
+    // Bloqueia qualquer outra coleção não prevista explicitamente acima
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidUserDoc() {
+      let d = request.resource.data;
+      return d.email is string;
+    }
+
+    function isValidTransaction() {
+      let d = request.resource.data;
+      return d.type in ['income', 'expense']
+        && d.amount is number && d.amount > 0
+        && d.description is string && d.description.size() > 0
+        && d.date is string
+        && d.category is string;
+    }
+
+    function isValidGoal() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0
+        && d.targetAmount is number && d.targetAmount > 0
+        && d.currentAmount is number
+        && d.deadline is string;
+    }
+
+    function isValidBudget() {
+      let d = request.resource.data;
+      return d.category is string && d.category.size() > 0
+        && d.limit is number && d.limit > 0;
+    }
+  }
+}
