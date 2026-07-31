@@ -3,7 +3,7 @@
    ========================================================================== */
 
 const PAGE_TITLES = {
-    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia',
+    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia', vault: 'Cofre',
     alerts: 'Alertas de gastos', reports: 'Relatórios', import: 'Importar CSV', settings: 'Configurações',
 };
 
@@ -22,6 +22,7 @@ const App = {
 
         Transactions.init();
         Goals.init();
+        Vault.init();
         Alerts.init();
         Reports.init();
         CsvImport.init();
@@ -40,6 +41,7 @@ const App = {
         Dashboard.render();
         Transactions.render();
         Goals.render();
+        Vault.render();
         Alerts.render();
         this.renderSettings(state);
     },
@@ -48,6 +50,14 @@ const App = {
     setupSidebar() {
         $('#collapseBtn').addEventListener('click', () => {
             $('#appShell').classList.toggle('collapsed');
+        });
+
+        // Menu mobile: hambúrguer abre, backdrop ou navegação fecham
+        $('#mobileMenuBtn').addEventListener('click', () => {
+            $('#appShell').classList.toggle('mobile-open');
+        });
+        $('#sidebarBackdrop').addEventListener('click', () => {
+            $('#appShell').classList.remove('mobile-open');
         });
     },
 
@@ -61,6 +71,7 @@ const App = {
                 $$('.view').forEach(v => v.classList.remove('active'));
                 $(`#view-${view}`).classList.add('active');
                 $('#pageTitle').textContent = PAGE_TITLES[view] || 'Akanni Koinos';
+                $('#appShell').classList.remove('mobile-open');
             });
         });
     },
@@ -74,7 +85,8 @@ const App = {
 
         const currentYear = new Date().getFullYear();
         const years = [];
-        for (let y = currentYear - 4; y <= currentYear + 1; y++) years.push(y);
+        // Janela ampla o suficiente para histórico antigo e planejamento de longo prazo
+        for (let y = currentYear - 10; y <= currentYear + 20; y++) years.push(y);
         yearSel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
 
         monthSel.value = Store.state.selectedMonth;
@@ -111,28 +123,6 @@ const App = {
             $('#avatarFallback').outerHTML = `<img src="${user.photoURL}" id="avatarFallback" alt="">`;
         } else {
             $('#avatarFallback').textContent = initials(user.displayName || user.email);
-        }
-
-        // Cofre: clique abre um ajuste rápido de depósito/retirada
-        document.addEventListener('click', (e) => {
-            const card = e.target.closest('.stat-card');
-            if (card && card.querySelector('#statVault')) {
-                this.promptVaultAdjust();
-            }
-        });
-    },
-
-    async promptVaultAdjust() {
-        const raw = prompt('Ajustar Cofre — informe o valor (use negativo para retirar). Ex: 100 ou -50');
-        if (raw === null) return;
-        const delta = parseFloat(raw.replace(',', '.'));
-        if (isNaN(delta) || delta === 0) { toast('Valor inválido.', 'error'); return; }
-        try {
-            await Store.adjustVault(delta);
-            toast(delta > 0 ? 'Depósito no cofre registrado.' : 'Retirada do cofre registrada.');
-        } catch (err) {
-            console.error(err);
-            toast('Erro ao ajustar o cofre.', 'error');
         }
     },
 

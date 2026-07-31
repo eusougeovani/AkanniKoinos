@@ -1703,9 +1703,23 @@ tbody tr:last-child td {
     font-size: 13px;
 }
 
+.mobile-menu-btn {
+    display: none;
+}
+
+.sidebar-backdrop {
+    display: none;
+}
+
 @media (max-width: 720px) {
-    .app-shell {
+
+    .app-shell,
+    .app-shell.collapsed {
         grid-template-columns: 1fr;
+    }
+
+    .mobile-menu-btn {
+        display: flex;
     }
 
     .sidebar {
@@ -1714,12 +1728,42 @@ tbody tr:last-child td {
         top: 0;
         z-index: 60;
         width: var(--sidebar-w);
+        height: 100vh;
         transform: translateX(-100%);
         transition: transform var(--transition);
     }
 
     .app-shell.mobile-open .sidebar {
         transform: translateX(0);
+        box-shadow: var(--shadow-lift);
+    }
+
+    .sidebar-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(4, 6, 9, .6);
+        z-index: 55;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--transition);
+    }
+
+    .app-shell.mobile-open .sidebar-backdrop {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .page-title {
+        font-size: 16px;
+    }
+
+    .period-select select {
+        font-size: 12px;
+    }
+
+    .profile-chip .uname {
+        display: none;
     }
 
     .content {
@@ -1738,5 +1782,53 @@ tbody tr:last-child td {
 
     .method-grid {
         grid-template-columns: repeat(3, 1fr);
+    }
+
+    .toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .toolbar>* {
+        width: 100%;
+    }
+
+    .table-wrap {
+        overflow-x: auto;
+    }
+
+    table {
+        min-width: 640px;
+    }
+
+    .modal {
+        max-width: 100%;
+        margin: 0 8px;
+    }
+
+    .page-head {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .page-head button {
+        width: 100% !important;
+    }
+}
+
+@media (max-width: 480px) {
+    .goal-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .method-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .notif-panel {
+        left: 12px;
+        right: 12px;
+        width: auto;
     }
 }

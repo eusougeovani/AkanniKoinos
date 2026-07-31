@@ -1,0 +1,17 @@
+{
+  "name": "Akanni Koinos — Gestão Financeira",
+  "short_name": "Koinos",
+  "description": "Administração financeira do dia a dia: transações, metas, alertas e relatórios.",
+  "start_url": "/app.html",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0A0E13",
+  "theme_color": "#0A0E13",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

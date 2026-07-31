@@ -10,6 +10,7 @@ const Store = {
         transactions: [],   // todas as transações do usuário (todas as datas)
         goals: [],
         budgets: [],
+        vaultMovements: [], // histórico de depósitos/retiradas do Cofre
         selectedYear: new Date().getFullYear(),
         selectedMonth: new Date().getMonth(), // 0-indexed
     },
@@ -64,6 +65,14 @@ const Store = {
                     this.state.budgets = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                     this.notify();
                 }, (err) => console.error('budgets listener error', err))
+        );
+
+        this._unsubs.push(
+            userRef.collection('vaultMovements').orderBy('date', 'desc')
+                .onSnapshot((snap) => {
+                    this.state.vaultMovements = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    this.notify();
+                }, (err) => console.error('vaultMovements listener error', err))
         );
     },
 
@@ -151,14 +160,28 @@ const Store = {
         await this.userRef().collection('budgets').doc(id).delete();
     },
 
-    // ---- Perfil / Cofre -----------------------------------------------------
+    // ---- Perfil -------------------------------------------------------------
     async updateProfile(data) {
         await this.userRef().update(data);
     },
-    async adjustVault(delta) {
-        await this.userRef().update({
-            vaultBalance: firebase.firestore.FieldValue.increment(delta),
+
+    // ---- Cofre (Vault) — histórico de movimentações -------------------------
+    vaultBalance() {
+        return this.state.vaultMovements.reduce(
+            (sum, mv) => sum + (mv.type === 'deposit' ? mv.amount : -mv.amount), 0
+        );
+    },
+    async addVaultMovement(mv) {
+        await this.userRef().collection('vaultMovements').add({
+            ...mv,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
         });
+    },
+    async updateVaultMovement(id, mv) {
+        await this.userRef().collection('vaultMovements').doc(id).update(mv);
+    },
+    async deleteVaultMovement(id) {
+        await this.userRef().collection('vaultMovements').doc(id).delete();
     },
 
     // ---- Importação em lote (CSV) -------------------------------------------

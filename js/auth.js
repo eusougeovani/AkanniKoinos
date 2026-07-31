@@ -112,7 +112,7 @@ if ($('#appShell')) {
     });
 
     document.addEventListener('click', (e) => {
-        if (e.target.closest('#logoutBtn')) {
+        if (e.target.closest('#logoutBtn') || e.target.closest('#topbarLogoutBtn')) {
             auth.signOut().then(() => window.location.href = 'index.html');
         }
     });
