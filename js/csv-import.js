@@ -4,6 +4,7 @@
      data | date            → aceita AAAA-MM-DD, DD/MM/AAAA ou DD-MM-AAAA
      descricao | description
      categoria | category    (opcional — cai em "Outros" se ausente)
+     conta | account | instituicao  (opcional — fica sem conta se ausente)
      valor | amount           (aceita "1.234,56" ou "1234.56"; negativo = despesa)
      tipo | type              (opcional — "receita/entrada" ou "despesa/saida")
    ========================================================================== */
@@ -78,6 +79,7 @@ const CsvImport = {
             date: header.findIndex(h => ['data', 'date'].includes(h)),
             desc: header.findIndex(h => ['descricao', 'description', 'desc'].includes(h)),
             cat: header.findIndex(h => ['categoria', 'category'].includes(h)),
+            account: header.findIndex(h => ['conta', 'account', 'instituicao', 'banco'].includes(h)),
             amount: header.findIndex(h => ['valor', 'amount'].includes(h)),
             type: header.findIndex(h => ['tipo', 'type'].includes(h)),
         };
@@ -96,6 +98,7 @@ const CsvImport = {
             const description = (cols[idx.desc] || '').trim();
             const amountRaw = this.parseAmount(cols[idx.amount]);
             const category = idx.cat > -1 && cols[idx.cat] ? cols[idx.cat].trim() : 'Outros';
+            const account = idx.account > -1 && cols[idx.account] ? cols[idx.account].trim() : null;
             let type = idx.type > -1 && cols[idx.type] ? cols[idx.type].trim().toLowerCase() : null;
 
             if (!type) {
@@ -110,7 +113,7 @@ const CsvImport = {
             if (valid) okCount++; else errCount++;
 
             rows.push({
-                valid, date: dateISO, description, category,
+                valid, date: dateISO, description, category, account,
                 amount: Math.abs(amountRaw), type,
                 expenseType: type === 'expense' ? 'essential' : null,
                 paymentMethod: type === 'expense' ? 'Outro' : null,
@@ -132,10 +135,11 @@ const CsvImport = {
         <td>${r.date ? formatDateBR(r.date) : '<span style="color:var(--coral)">inválida</span>'}</td>
         <td>${escapeHtml(r.description) || '<span style="color:var(--coral)">vazia</span>'}</td>
         <td>${escapeHtml(r.category)}</td>
+        <td>${r.account ? escapeHtml(r.account) : '—'}</td>
         <td>${r.type === 'income' ? 'Receita' : 'Despesa'}</td>
         <td style="text-align:right" class="num">${formatBRL(r.amount)}</td>
       </tr>
-    `).join('') + (rows.length > 50 ? `<tr><td colspan="5" style="text-align:center;color:var(--text-tertiary)">+ ${rows.length - 50} linhas não exibidas na prévia</td></tr>` : '');
+    `).join('') + (rows.length > 50 ? `<tr><td colspan="6" style="text-align:center;color:var(--text-tertiary)">+ ${rows.length - 50} linhas não exibidas na prévia</td></tr>` : '');
 
         $('#importPreview').classList.remove('hidden-block');
     },

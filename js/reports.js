@@ -45,16 +45,17 @@ const Reports = {
 
         doc.autoTable({
             startY: 64,
-            head: [['Data', 'Descrição', 'Categoria', 'Método', 'Status', 'Valor']],
+            head: [['Data', 'Descrição', 'Categoria', 'Conta', 'Método', 'Status', 'Valor']],
             body: tx.map(t => [
                 formatDateBR(t.date),
                 t.description,
                 t.category,
+                t.account || '—',
                 t.paymentMethod || '—',
                 t.type === 'expense' ? (t.status === 'paid' ? 'Pago' : 'Pendente') : 'Recebido',
                 `${t.type === 'income' ? '+' : '-'} ${formatBRL(t.amount)}`,
             ]),
-            styles: { fontSize: 8.5 },
+            styles: { fontSize: 8 },
             headStyles: { fillColor: [23, 29, 37], textColor: [230, 235, 240] },
             alternateRowStyles: { fillColor: [246, 248, 250] },
         });
@@ -100,6 +101,22 @@ const Reports = {
             startY: doc.lastAutoTable.finalY + 10,
             head: [['Categoria (despesas do ano)', 'Total']],
             body: catRows.length ? catRows : [['Sem despesas registradas', '—']],
+            styles: { fontSize: 8.5 },
+            headStyles: { fillColor: [23, 29, 37], textColor: [230, 235, 240] },
+            alternateRowStyles: { fillColor: [246, 248, 250] },
+        });
+
+        const byAccount = {};
+        tx.forEach(t => {
+            const acc = t.account || 'Sem conta';
+            byAccount[acc] = (byAccount[acc] || 0) + (t.type === 'income' ? t.amount : -t.amount);
+        });
+        const accRows = Object.entries(byAccount).sort((a, b) => b[1] - a[1]).map(([a, v]) => [a, formatBRL(v)]);
+
+        doc.autoTable({
+            startY: doc.lastAutoTable.finalY + 10,
+            head: [['Conta / instituição (movimentação do ano)', 'Saldo']],
+            body: accRows.length ? accRows : [['Sem contas informadas', '—']],
             styles: { fontSize: 8.5 },
             headStyles: { fillColor: [23, 29, 37], textColor: [230, 235, 240] },
             alternateRowStyles: { fillColor: [246, 248, 250] },

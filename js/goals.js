@@ -1,9 +1,13 @@
 /* ==========================================================================
-   GOALS — metas de economia com barra de progresso e prazo
+   GOALS — metas de economia com barra de progresso e prazo.
+   O saldo (currentAmount) só muda via aporte/resgate — cada um gera uma
+   transação vinculada (ver Store.contributeToGoal), aparecendo em Transações.
    ========================================================================== */
 
 const Goals = {
     editingId: null,
+    contribGoalId: null,
+    contribType: 'deposit',
 
     init() {
         $('#addGoalBtn').addEventListener('click', () => this.openModal());
@@ -12,16 +16,30 @@ const Goals = {
         $('#goalModalOverlay').addEventListener('click', (e) => { if (e.target.id === 'goalModalOverlay') this.closeModal(); });
         $('#goalSaveBtn').addEventListener('click', () => this.save());
         $('#goalDeleteBtn').addEventListener('click', () => this.remove());
+
         $('#goalGrid').addEventListener('click', (e) => {
-            const card = e.target.closest('[data-goal-edit]');
-            if (card) this.openModal(card.dataset.goalEdit);
+            const editEl = e.target.closest('[data-goal-edit]');
+            const contribEl = e.target.closest('[data-goal-contrib]');
+            if (contribEl) { this.openContribModal(contribEl.dataset.goalContrib, contribEl.dataset.gtype); return; }
+            if (editEl) this.openModal(editEl.dataset.goalEdit);
         });
+
+        $('#goalContribModalClose').addEventListener('click', () => this.closeContribModal());
+        $('#goalContribCancelBtn').addEventListener('click', () => this.closeContribModal());
+        $('#goalContribModalOverlay').addEventListener('click', (e) => { if (e.target.id === 'goalContribModalOverlay') this.closeContribModal(); });
+        $$('#goalContribModalOverlay [data-gtype]').forEach(btn => {
+            btn.addEventListener('click', () => this.setContribType(btn.dataset.gtype));
+        });
+        $('#goalContribSaveBtn').addEventListener('click', () => this.saveContrib());
     },
 
+    // ---- Criar / editar meta (nome, valor alvo, prazo) ------------------------
     openModal(id = null) {
         this.editingId = id;
         $('#goalId').value = id || '';
         $('#goalDeleteBtn').classList.toggle('hidden-block', !id);
+        // Valor inicial só faz sentido na criação — depois disso o saldo só muda via aporte/resgate
+        $('#goalCurrentGroup').classList.toggle('hidden-block', !!id);
 
         if (id) {
             const g = Store.state.goals.find(x => x.id === id);
@@ -29,7 +47,6 @@ const Goals = {
             $('#goalModalTitle').textContent = 'Editar meta';
             $('#goalName').value = g.name;
             $('#goalTarget').value = g.targetAmount;
-            $('#goalCurrent').value = g.currentAmount;
             $('#goalDeadline').value = g.deadline;
         } else {
             $('#goalModalTitle').textContent = 'Nova meta';
@@ -49,7 +66,6 @@ const Goals = {
     async save() {
         const name = $('#goalName').value.trim();
         const targetAmount = parseFloat($('#goalTarget').value);
-        const currentAmount = parseFloat($('#goalCurrent').value) || 0;
         const deadline = $('#goalDeadline').value;
 
         if (!name || !targetAmount || targetAmount <= 0 || !deadline) {
@@ -60,12 +76,12 @@ const Goals = {
         const btn = $('#goalSaveBtn');
         setButtonLoading(btn, true, 'Salvando…');
         try {
-            const payload = { name, targetAmount, currentAmount, deadline };
             if (this.editingId) {
-                await Store.updateGoal(this.editingId, payload);
+                await Store.updateGoal(this.editingId, { name, targetAmount, deadline });
                 toast('Meta atualizada.');
             } else {
-                await Store.addGoal(payload);
+                const currentAmount = parseFloat($('#goalCurrent').value) || 0;
+                await Store.addGoal({ name, targetAmount, currentAmount, deadline });
                 toast('Meta criada.');
             }
             this.closeModal();
@@ -79,10 +95,56 @@ const Goals = {
 
     async remove() {
         if (!this.editingId) return;
-        if (!confirm('Excluir esta meta?')) return;
+        if (!confirm('Excluir esta meta? O histórico de aportes/resgates já lançados em Transações é mantido.')) return;
         await Store.deleteGoal(this.editingId);
         toast('Meta excluída.');
         this.closeModal();
+    },
+
+    // ---- Aportar / resgatar -----------------------------------------------
+    setContribType(type) {
+        this.contribType = type;
+        $$('#goalContribModalOverlay [data-gtype]').forEach(b => b.classList.toggle('active', b.dataset.gtype === type));
+    },
+
+    openContribModal(goalId, type = 'deposit') {
+        this.contribGoalId = goalId;
+        const goal = Store.state.goals.find(g => g.id === goalId);
+        $('#goalContribTitle').textContent = goal ? `Movimentar — ${goal.name}` : 'Movimentar meta';
+        this.setContribType(type);
+        $('#goalContribAmount').value = '';
+        $('#goalContribDate').value = todayISO();
+        $('#goalContribNote').value = '';
+        $('#goalContribModalOverlay').classList.add('show');
+    },
+
+    closeContribModal() {
+        $('#goalContribModalOverlay').classList.remove('show');
+        this.contribGoalId = null;
+    },
+
+    async saveContrib() {
+        const amount = parseFloat($('#goalContribAmount').value);
+        const date = $('#goalContribDate').value;
+        const note = $('#goalContribNote').value.trim();
+
+        if (!amount || amount <= 0 || !date) {
+            toast('Informe um valor válido e a data.', 'error');
+            return;
+        }
+
+        const btn = $('#goalContribSaveBtn');
+        setButtonLoading(btn, true, 'Salvando…');
+        try {
+            await Store.contributeToGoal(this.contribGoalId, { type: this.contribType, amount, date, note });
+            toast(this.contribType === 'deposit' ? 'Aporte registrado.' : 'Resgate registrado.');
+            this.closeContribModal();
+        } catch (err) {
+            console.error(err);
+            toast('Erro ao registrar movimentação.', 'error');
+        } finally {
+            setButtonLoading(btn, false);
+        }
     },
 
     render() {
@@ -92,8 +154,8 @@ const Goals = {
             const pct = Math.min(100, Math.round((g.currentAmount / g.targetAmount) * 100));
             const late = new Date(g.deadline) < new Date() && pct < 100;
             return `
-      <div class="goal-card" data-goal-edit="${g.id}" style="cursor:pointer;">
-        <div class="gh">
+      <div class="goal-card">
+        <div class="gh" data-goal-edit="${g.id}" style="cursor:pointer;">
           <div>
             <h4>${escapeHtml(g.name)}</h4>
             <div class="deadline ${late ? 'late' : ''}">${late ? 'Prazo vencido · ' : 'Até '}${formatDateBR(g.deadline)}</div>
@@ -104,6 +166,10 @@ const Goals = {
         <div class="goal-nums">
           <span class="cur num">${formatBRL(g.currentAmount)}</span>
           <span class="tgt num">de ${formatBRL(g.targetAmount)}</span>
+        </div>
+        <div class="goal-actions">
+          <button class="goal-mini-btn deposit" data-goal-contrib="${g.id}" data-gtype="deposit">+ Aportar</button>
+          <button class="goal-mini-btn withdraw" data-goal-contrib="${g.id}" data-gtype="withdraw">− Resgatar</button>
         </div>
       </div>`;
         }).join('');

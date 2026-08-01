@@ -19,6 +19,7 @@ const App = {
         this.setupNav();
         this.setupPeriodSelector();
         this.setupProfileChip(user);
+        this.setupTheme();
 
         Transactions.init();
         Goals.init();
@@ -125,7 +126,7 @@ const App = {
             $('#avatarFallback').textContent = initials(user.displayName || user.email);
         }
 
-        // No mobile, o chip do perfil abre um dropdown com período, alertas e logout
+        // Chip do perfil abre um dropdown com período, alertas (quando houver) e logout
         $('#profileChip').addEventListener('click', (e) => {
             e.stopPropagation();
             $('#profileChip').classList.toggle('open');
@@ -139,6 +140,36 @@ const App = {
         });
     },
 
+    // ---- Tema claro/escuro --------------------------------------------------
+    setupTheme() {
+        const applyTheme = (theme) => {
+            if (theme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+            else document.documentElement.removeAttribute('data-theme');
+            try { localStorage.setItem('koinos-theme', theme); } catch (e) { /* localStorage indisponível — segue só com Firestore */ }
+            $('#themeSwitch').setAttribute('aria-checked', theme === 'light' ? 'true' : 'false');
+        };
+
+        // Sincroniza o switch assim que o perfil chega do Firestore (pode divergir do localStorage local)
+        Store.subscribe((state) => {
+            const wantsLight = state.profile.theme === 'light';
+            const isLightNow = document.documentElement.getAttribute('data-theme') === 'light';
+            if (wantsLight !== isLightNow) applyTheme(wantsLight ? 'light' : 'dark');
+        });
+
+        $('#themeSwitch').addEventListener('click', async () => {
+            const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+            const next = isLight ? 'dark' : 'light';
+            applyTheme(next);
+            Dashboard.render(); // recoloreia os gráficos na hora, sem esperar o Firestore
+            try {
+                await Store.updateProfile({ theme: next });
+            } catch (err) {
+                console.error(err);
+                toast('Não foi possível salvar a preferência de tema.', 'error');
+            }
+        });
+    },
+
     // ---- Settings ----------------------------------------------------------
     renderSettings(state) {
         if (!$('#settingsName')) return;
@@ -147,16 +178,24 @@ const App = {
         if (document.activeElement !== $('#settingsCategories')) {
             $('#settingsCategories').value = (state.profile.categories || []).join(', ');
         }
+        if (document.activeElement !== $('#settingsAccounts')) {
+            $('#settingsAccounts').value = (state.profile.accounts || []).join(', ');
+        }
 
         if (!this._settingsBound) {
             this._settingsBound = true;
             $('#saveSettingsBtn').addEventListener('click', async () => {
                 const name = $('#settingsName').value.trim();
                 const categories = $('#settingsCategories').value.split(',').map(c => c.trim()).filter(Boolean);
+                const accounts = $('#settingsAccounts').value.split(',').map(a => a.trim()).filter(Boolean);
                 const btn = $('#saveSettingsBtn');
                 setButtonLoading(btn, true, 'Salvando…');
                 try {
-                    await Store.updateProfile({ name, categories: categories.length ? categories : DEFAULT_CATEGORIES });
+                    await Store.updateProfile({
+                        name,
+                        categories: categories.length ? categories : DEFAULT_CATEGORIES,
+                        accounts: accounts.length ? accounts : DEFAULT_ACCOUNTS,
+                    });
                     toast('Configurações salvas.');
                 } catch (err) {
                     console.error(err);

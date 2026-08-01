@@ -1,5 +1,8 @@
 /* ==========================================================================
-   CHARTS — configuração padrão do Chart.js para o tema escuro do Koinos
+   CHARTS — configuração do Chart.js, adaptável a tema claro/escuro.
+   Cores de marca (mint/coral/amber/blue) permanecem fixas; grade, texto e
+   tooltip são lidos das variáveis CSS a cada renderização, então os gráficos
+   se atualizam sozinhos quando o usuário troca de tema em Configurações.
    ========================================================================== */
 
 const ChartTheme = {
@@ -9,15 +12,25 @@ const ChartTheme = {
     amber: '#FFB84D',
     blue: '#5B9EFF',
     violet: '#9B8CFF',
-    grid: '#1A212B',
-    text: '#8D99A8',
     categoryPalette: ['#2FE6A0', '#5B9EFF', '#FFB84D', '#9B8CFF', '#FF6B6B', '#4DD0E1', '#F06292', '#AED581', '#FFD54F', '#7986CB'],
 };
 
+function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function chromeColors() {
+    return {
+        grid: cssVar('--border-color'),
+        text: cssVar('--text-secondary'),
+        tooltipBg: cssVar('--bg-surface-3'),
+        tooltipBorder: cssVar('--border-color'),
+        cardBg: cssVar('--bg-surface'),
+    };
+}
+
 if (window.Chart) {
     Chart.defaults.font.family = "'Outfit', sans-serif";
-    Chart.defaults.color = ChartTheme.text;
-    Chart.defaults.borderColor = ChartTheme.grid;
 }
 
 const ChartRegistry = {}; // title -> Chart instance, para destruir antes de recriar
@@ -33,6 +46,7 @@ function upsertChart(canvasId, config) {
 }
 
 function buildDoughnut(canvasId, labels, data, colors) {
+    const c = chromeColors();
     return upsertChart(canvasId, {
         type: 'doughnut',
         data: {
@@ -40,7 +54,7 @@ function buildDoughnut(canvasId, labels, data, colors) {
             datasets: [{
                 data,
                 backgroundColor: colors,
-                borderColor: '#11161D',
+                borderColor: c.cardBg,
                 borderWidth: 3,
                 hoverOffset: 6,
             }],
@@ -52,8 +66,8 @@ function buildDoughnut(canvasId, labels, data, colors) {
             plugins: {
                 legend: { display: false },
                 tooltip: {
-                    backgroundColor: '#1C2430',
-                    borderColor: '#212934',
+                    backgroundColor: c.tooltipBg,
+                    borderColor: c.tooltipBorder,
                     borderWidth: 1,
                     padding: 10,
                     callbacks: {
@@ -66,6 +80,7 @@ function buildDoughnut(canvasId, labels, data, colors) {
 }
 
 function buildLine(canvasId, labels, datasets) {
+    const c = chromeColors();
     return upsertChart(canvasId, {
         type: 'line',
         data: {
@@ -86,22 +101,22 @@ function buildLine(canvasId, labels, datasets) {
             plugins: {
                 legend: {
                     display: datasets.length > 1,
-                    labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'circle' },
+                    labels: { color: c.text, boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'circle' },
                 },
                 tooltip: {
-                    backgroundColor: '#1C2430',
-                    borderColor: '#212934',
+                    backgroundColor: c.tooltipBg,
+                    borderColor: c.tooltipBorder,
                     borderWidth: 1,
                     padding: 10,
                     callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${formatBRL(ctx.parsed.y)}` },
                 },
             },
             scales: {
-                x: { grid: { color: ChartTheme.grid }, ticks: { color: ChartTheme.text, font: { size: 11 } } },
+                x: { grid: { color: c.grid }, ticks: { color: c.text, font: { size: 11 } } },
                 y: {
-                    grid: { color: ChartTheme.grid },
+                    grid: { color: c.grid },
                     ticks: {
-                        color: ChartTheme.text, font: { size: 11 },
+                        color: c.text, font: { size: 11 },
                         callback: (v) => 'R$ ' + (v / 1000 >= 1 ? (v / 1000) + 'k' : v),
                     },
                 },
@@ -111,6 +126,7 @@ function buildLine(canvasId, labels, datasets) {
 }
 
 function buildBar(canvasId, labels, datasets) {
+    const c = chromeColors();
     return upsertChart(canvasId, {
         type: 'bar',
         data: { labels, datasets },
@@ -118,17 +134,17 @@ function buildBar(canvasId, labels, datasets) {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: { labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'circle' } },
+                legend: { labels: { color: c.text, boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'circle' } },
                 tooltip: {
-                    backgroundColor: '#1C2430', borderColor: '#212934', borderWidth: 1, padding: 10,
+                    backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, borderWidth: 1, padding: 10,
                     callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${formatBRL(ctx.parsed.y)}` },
                 },
             },
             scales: {
-                x: { grid: { display: false }, ticks: { color: ChartTheme.text, font: { size: 11 } } },
+                x: { grid: { display: false }, ticks: { color: c.text, font: { size: 11 } } },
                 y: {
-                    grid: { color: ChartTheme.grid },
-                    ticks: { color: ChartTheme.text, font: { size: 11 }, callback: (v) => 'R$ ' + (v / 1000 >= 1 ? (v / 1000) + 'k' : v) },
+                    grid: { color: c.grid },
+                    ticks: { color: c.text, font: { size: 11 }, callback: (v) => 'R$ ' + (v / 1000 >= 1 ? (v / 1000) + 'k' : v) },
                 },
             },
         },

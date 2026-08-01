@@ -1,21 +1,38 @@
 /* ==========================================================================
-   VAULT — Cofre com histórico completo de depósitos e retiradas
+   VAULT — Cofres nomeados (sem meta/prazo), cada um com histórico próprio de
+   depósitos e retiradas. Cada movimentação gera uma transação vinculada
+   (ver Store.addVaultMovement) e aparece também em Transações.
    ========================================================================== */
 
 const Vault = {
-    editingId: null,
+    selectedVaultId: null,
+    editingMovId: null,
     currentType: 'deposit',
 
     init() {
+        // Nível 1: grade de cofres
+        $('#addVaultBtn').addEventListener('click', () => this.openNewVaultModal());
+        $('#newVaultModalClose').addEventListener('click', () => this.closeNewVaultModal());
+        $('#newVaultCancelBtn').addEventListener('click', () => this.closeNewVaultModal());
+        $('#newVaultModalOverlay').addEventListener('click', (e) => { if (e.target.id === 'newVaultModalOverlay') this.closeNewVaultModal(); });
+        $('#newVaultSaveBtn').addEventListener('click', () => this.saveNewVault());
+
+        $('#vaultGrid').addEventListener('click', (e) => {
+            const card = e.target.closest('[data-vault-open]');
+            if (card) this.openVault(card.dataset.vaultOpen);
+        });
+
+        // Nível 2: detalhe do cofre selecionado
+        $('#vaultBackBtn').addEventListener('click', () => this.backToList());
+        $('#deleteVaultBtn').addEventListener('click', () => this.removeVault());
         $('#newVaultMovBtn').addEventListener('click', () => this.openModal());
+
         $('#vaultModalClose').addEventListener('click', () => this.closeModal());
         $('#vaultCancelBtn').addEventListener('click', () => this.closeModal());
         $('#vaultModalOverlay').addEventListener('click', (e) => { if (e.target.id === 'vaultModalOverlay') this.closeModal(); });
-
         $$('#vaultModalOverlay [data-vtype]').forEach(btn => {
             btn.addEventListener('click', () => this.setType(btn.dataset.vtype));
         });
-
         $('#vaultSaveBtn').addEventListener('click', () => this.save());
         $('#vaultDeleteBtn').addEventListener('click', () => this.remove());
 
@@ -24,22 +41,75 @@ const Vault = {
             if (editBtn) this.openModal(editBtn.dataset.vaultEdit);
         });
 
-        // Atalho: clicar no card "Cofre" do dashboard leva direto para esta view
+        // Atalho: card "Cofre" do dashboard leva direto para a lista de cofres
         document.addEventListener('click', (e) => {
             const card = e.target.closest('.stat-card');
             if (card && card.querySelector('#statVault')) {
+                this.backToList();
                 $('.nav-item[data-view="vault"]').click();
             }
         });
     },
 
+    // ---- Nível 1: lista de cofres -------------------------------------------
+    openNewVaultModal() {
+        $('#newVaultName').value = '';
+        $('#newVaultModalOverlay').classList.add('show');
+    },
+    closeNewVaultModal() {
+        $('#newVaultModalOverlay').classList.remove('show');
+    },
+    async saveNewVault() {
+        const name = $('#newVaultName').value.trim();
+        if (!name) { toast('Dê um nome ao cofre.', 'error'); return; }
+        const btn = $('#newVaultSaveBtn');
+        setButtonLoading(btn, true, 'Criando…');
+        try {
+            await Store.addVault(name);
+            toast('Cofre criado.');
+            this.closeNewVaultModal();
+        } catch (err) {
+            console.error(err);
+            toast('Erro ao criar cofre.', 'error');
+        } finally {
+            setButtonLoading(btn, false);
+        }
+    },
+
+    openVault(vaultId) {
+        this.selectedVaultId = vaultId;
+        $('#vaultListLevel').classList.add('hidden-block');
+        $('#vaultDetailLevel').classList.remove('hidden-block');
+        this.renderDetail();
+    },
+    backToList() {
+        this.selectedVaultId = null;
+        $('#vaultDetailLevel').classList.add('hidden-block');
+        $('#vaultListLevel').classList.remove('hidden-block');
+    },
+
+    async removeVault() {
+        if (!this.selectedVaultId) return;
+        const vault = Store.state.vaults.find(v => v.id === this.selectedVaultId);
+        if (!confirm(`Excluir o cofre "${vault ? vault.name : ''}"? Isso também remove seu histórico de movimentações e as transações vinculadas a ele.`)) return;
+        try {
+            await Store.deleteVault(this.selectedVaultId);
+            toast('Cofre excluído.');
+            this.backToList();
+        } catch (err) {
+            console.error(err);
+            toast('Erro ao excluir cofre.', 'error');
+        }
+    },
+
+    // ---- Nível 2: movimentações do cofre selecionado -------------------------
     setType(type) {
         this.currentType = type;
         $$('#vaultModalOverlay [data-vtype]').forEach(b => b.classList.toggle('active', b.dataset.vtype === type));
     },
 
     openModal(id = null) {
-        this.editingId = id;
+        this.editingMovId = id;
         $('#vaultMovId').value = id || '';
         $('#vaultDeleteBtn').classList.toggle('hidden-block', !id);
 
@@ -63,7 +133,7 @@ const Vault = {
 
     closeModal() {
         $('#vaultModalOverlay').classList.remove('show');
-        this.editingId = null;
+        this.editingMovId = null;
     },
 
     async save() {
@@ -80,11 +150,11 @@ const Vault = {
         const btn = $('#vaultSaveBtn');
         setButtonLoading(btn, true, 'Salvando…');
         try {
-            if (this.editingId) {
-                await Store.updateVaultMovement(this.editingId, payload);
+            if (this.editingMovId) {
+                await Store.updateVaultMovement(this.editingMovId, payload);
                 toast('Movimentação atualizada.');
             } else {
-                await Store.addVaultMovement(payload);
+                await Store.addVaultMovement(this.selectedVaultId, payload);
                 toast(this.currentType === 'deposit' ? 'Depósito registrado.' : 'Retirada registrada.');
             }
             this.closeModal();
@@ -97,19 +167,57 @@ const Vault = {
     },
 
     async remove() {
-        if (!this.editingId) return;
-        if (!confirm('Excluir esta movimentação?')) return;
-        await Store.deleteVaultMovement(this.editingId);
+        if (!this.editingMovId) return;
+        if (!confirm('Excluir esta movimentação? A transação vinculada também será removida.')) return;
+        await Store.deleteVaultMovement(this.editingMovId);
         toast('Movimentação excluída.');
         this.closeModal();
     },
 
+    // ---- Render ---------------------------------------------------------------
     render() {
-        const balance = Store.vaultBalance();
+        this.renderGrid();
+        // Se o cofre aberto foi excluído em outra aba/sessão, volta pra lista
+        if (this.selectedVaultId && !Store.state.vaults.find(v => v.id === this.selectedVaultId)) {
+            this.backToList();
+            return;
+        }
+        if (this.selectedVaultId) this.renderDetail();
+    },
+
+    renderGrid() {
+        const grid = $('#vaultGrid');
+        const vaults = Store.state.vaults;
+
+        const cardsHtml = vaults.map(v => {
+            const balance = Store.vaultBalanceFor(v.id);
+            return `
+      <div class="goal-card" data-vault-open="${v.id}" style="cursor:pointer;">
+        <div class="gh">
+          <div><h4>${escapeHtml(v.name)}</h4></div>
+        </div>
+        <div class="goal-pct num" style="font-size:20px;">${formatBRL(balance)}</div>
+      </div>`;
+        }).join('');
+
+        grid.innerHTML = cardsHtml + `
+      <button class="add-goal-card" id="addVaultBtn">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        Novo cofre
+      </button>`;
+        $('#addVaultBtn').addEventListener('click', () => this.openNewVaultModal());
+    },
+
+    renderDetail() {
+        const vault = Store.state.vaults.find(v => v.id === this.selectedVaultId);
+        if (!vault) return;
+
+        $('#vaultDetailName').textContent = vault.name;
+        const balance = Store.vaultBalanceFor(vault.id);
         $('#vaultBalanceValue').textContent = formatBRL(balance);
         $('#vaultBalanceValue').className = 'value num' + (balance >= 0 ? ' positive' : ' negative');
 
-        const movs = Store.state.vaultMovements;
+        const movs = Store.movementsForVault(vault.id);
         const tbody = $('#vaultTableBody');
 
         if (movs.length === 0) {

@@ -25,6 +25,7 @@ const Dashboard = {
         this.renderExpenseTypeChart(monthTx);
         this.renderCategoryChart(monthTx);
         this.renderYearCompareChart(transactions, y);
+        this.renderAccountBalances();
     },
 
     renderStats(allTx, monthTx) {
@@ -32,7 +33,7 @@ const Dashboard = {
         const income = monthTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
         const expense = monthTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
         const monthBalance = income - expense;
-        const vault = Store.state.profile.vaultBalance || 0;
+        const vault = Store.vaultBalance();
 
         $('#statGlobalBalance').textContent = formatBRL(globalBalance);
         $('#statGlobalBalance').className = 'value num' + (globalBalance >= 0 ? ' positive' : ' negative');
@@ -165,6 +166,29 @@ const Dashboard = {
         });
 
         buildLine('chartYearCompare', months, datasets);
+    },
+
+    renderAccountBalances() {
+        const map = Store.balanceByAccount();
+        const entries = Object.entries(map).sort((a, b) => b[1] - a[1]);
+        const list = $('#accountBalanceList');
+
+        if (entries.length === 0) {
+            list.innerHTML = emptyStateHtml('Nenhuma transação com conta/instituição informada ainda.');
+            return;
+        }
+
+        const maxAbs = Math.max(...entries.map(([, v]) => Math.abs(v)), 1);
+        list.innerHTML = entries.map(([acc, val]) => {
+            const pct = Math.max(4, Math.round((Math.abs(val) / maxAbs) * 100));
+            const cls = val >= 0 ? 'ok' : 'over';
+            return `
+      <div class="budget-row">
+        <div class="budget-cat">${escapeHtml(acc)}</div>
+        <div class="budget-track"><div class="budget-fill ${cls}" style="width:${pct}%"></div></div>
+        <div class="budget-vals"><strong class="num">${formatBRL(val)}</strong></div>
+      </div>`;
+        }).join('');
     },
 };
 

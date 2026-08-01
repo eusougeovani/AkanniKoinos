@@ -22,15 +22,15 @@ akanni-koinos/
     ├── utils.js             # Formatação, toasts, helpers de DOM
     ├── auth.js              # Login, cadastro, Google, guarda de rota, logout
     ├── store.js              # Camada única de acesso ao Firestore (CRUD + listeners)
-    ├── charts.js             # Wrappers Chart.js com tema escuro
-    ├── dashboard.js          # Stat cards + 4 gráficos do dashboard
-    ├── transactions.js       # Listagem, filtros, busca e modal de receita/despesa
-    ├── goals.js               # Metas de economia (progresso + prazo)
-    ├── vault.js               # Cofre — saldo calculado + histórico de depósitos/retiradas
-    ├── alerts.js              # Limites por categoria + painel de notificações
-    ├── reports.js             # Exportação de PDF (mês/ano)
-    ├── csv-import.js          # Parser de CSV com pré-visualização
-    └── app.js                 # Boot, navegação, seletor de período, menu mobile, settings
+    ├── charts.js             # Wrappers Chart.js — grade/texto/tooltip lidos das CSS vars (tema)
+    ├── dashboard.js          # Stat cards + gráficos + saldo por conta/instituição
+    ├── transactions.js       # Listagem, filtros, busca e modal de receita/despesa (com conta)
+    ├── goals.js               # Metas: nome/alvo/prazo + aportes/resgates vinculados a transações
+    ├── vault.js               # Cofres nomeados (múltiplos) + histórico vinculado a transações
+    ├── alerts.js              # Limites por categoria + área de notificações no dropdown do perfil
+    ├── reports.js             # Exportação de PDF (mês/ano), com coluna de conta e saldo por conta
+    ├── csv-import.js          # Parser de CSV com pré-visualização (aceita coluna de conta)
+    └── app.js                 # Boot, navegação, período, tema claro/escuro, dropdown, settings
 ```
 
 ## 2. Configurar o Firebase (plano Spark — gratuito)
@@ -76,15 +76,18 @@ Ou cole o conteúdo de `firestore.rules` diretamente em **Firestore → Regras**
 
 ```
 users/{uid}
-  name, email, photoURL, currency, vaultBalance, categories[]
+  name, email, photoURL, currency, theme ('dark' | 'light'), categories[], accounts[]
 
 users/{uid}/transactions/{txId}
   type: 'income' | 'expense'
-  description, amount, category, date ('AAAA-MM-DD')
+  description, amount, category, account (string | null), date ('AAAA-MM-DD')
   expenseType: 'essential' | 'non-essential' | 'recurring'   (só despesas)
   paymentMethod: 'PIX' | 'Dinheiro' | 'Débito' | 'Crédito' | 'Boleto'  (só despesas)
   status: 'paid' | 'pending'                                  (só despesas)
   installments: { current, total, groupId } | null
+  source: { type: 'goal' | 'vault', id } | undefined   (presente quando a transação
+                                                          nasceu de um aporte/resgate
+                                                          de meta ou movimentação de cofre)
 
 users/{uid}/goals/{goalId}
   name, targetAmount, currentAmount, deadline
@@ -92,15 +95,30 @@ users/{uid}/goals/{goalId}
 users/{uid}/budgets/{budgetId}
   category, limit   (limite mensal usado para os alertas de 80%/100%)
 
+users/{uid}/vaults/{vaultId}
+  name   (sem meta nem prazo — é só um "pote" nomeado)
+
 users/{uid}/vaultMovements/{movId}
-  type: 'deposit' | 'withdraw'
-  amount, date, note
+  vaultId, type: 'deposit' | 'withdraw', amount, date, note, txId
 ```
 
-O saldo do Cofre exibido no dashboard e na tela **Cofre** é sempre calculado somando
-essas movimentações (nunca armazenado como número solto) — assim o histórico e o
-saldo nunca ficam dessincronizados, e cada depósito/retirada pode ser editado ou
-excluído individualmente.
+### Vínculo Metas/Cofre ↔ Transações
+
+Cada aporte/resgate de meta (`Store.contributeToGoal`) e cada depósito/retirada de
+cofre (`Store.addVaultMovement`) grava, no mesmo `WriteBatch`, uma transação
+correspondente (categoria `Metas` ou `Cofre`, marcada com `source`). Assim:
+
+- Toda movimentação de meta ou cofre aparece na lista geral de **Transações** e entra
+  no saldo do mês/ano normalmente.
+- `goal.currentAmount` só muda através de `contributeToGoal` (increment atômico) — o
+  modal de edição da meta só permite ajustar nome, valor alvo e prazo.
+- O saldo de cada cofre é sempre a soma das suas `vaultMovements` (nunca um número
+  solto), e cada movimento guarda o `txId` da transação vinculada para poder
+  atualizá-la ou removê-la junto (editar/excluir a movimentação edita/exclui a
+  transação; excluir um cofre remove suas movimentações e transações vinculadas).
+- Editar ou excluir a transação vinculada diretamente pela tela de Transações **não**
+  sincroniza de volta o saldo da meta/cofre — para isso, use as ações de
+  aportar/resgatar na própria meta ou cofre.
 
 Parcelamentos são gravados como N documentos de transação (um por mês), ligados por
 `installments.groupId`, gerados em lote com `WriteBatch` — assim cada parcela aparece
@@ -143,17 +161,39 @@ O app já está configurado para ser instalado:
   `localhost`) — não em `file://`. Ao mudar qualquer arquivo do app shell listado em
   `sw.js`, incremente `CACHE_NAME` para invalidar o cache antigo dos usuários.
 
-## 7. Importação de CSV
+## 7. Contas financeiras, alertas e tema
+
+- **Contas/instituições** (`accounts[]` no perfil, editável em Configurações): cada
+  transação pode opcionalmente ser associada a uma conta (PicPay, Caixa, Mercado
+  Pago, Banese, Carteira, etc). O Dashboard mostra um card **"Saldo por conta /
+  instituição"** somando entradas e saídas de cada uma, e a listagem de Transações
+  ganha um filtro por conta.
+- **Alertas de gastos**: não existe mais um botão de sino com janela flutuante — os
+  alertas de 80%/100% aparecem como uma área dentro do próprio dropdown do perfil
+  (clique no avatar/nome) e só ocupam espaço quando existe pelo menos um alerta; sem
+  alertas, a área simplesmente não é exibida. Um indicador (bolinha) no avatar sinaliza
+  que há alertas pendentes mesmo com o dropdown fechado.
+- **Dropdown do perfil**: unificado para todos os tamanhos de tela — clicar no
+  avatar/nome abre o mês/ano, os alertas (quando houver) e o botão de sair, mantendo a
+  topbar enxuta tanto no desktop quanto no mobile.
+- **Tema claro/escuro**: alternância em Configurações → Aparência, salva no perfil do
+  Firestore (`theme`) e também em `localStorage` (para aplicar antes do primeiro
+  carregamento, sem flash de tema errado). Os gráficos (Chart.js) leem grade/texto/
+  tooltip das variáveis CSS a cada renderização, então trocam de cor automaticamente
+  junto com o tema.
+
+## 8. Importação de CSV
 
 O parser (`js/csv-import.js`) aceita arquivos com separador `,` ou `;` e reconhece
 colunas por nome (case-insensitive, com ou sem acento): `data`/`date`,
-`descricao`/`description`, `categoria`/`category` (opcional), `valor`/`amount`,
-`tipo`/`type` (opcional — se ausente, valores negativos viram despesa e positivos
-viram receita). Datas aceitas: `AAAA-MM-DD`, `DD/MM/AAAA` ou `DD-MM-AAAA`. Valores
-aceitam formato brasileiro (`1.234,56`) ou internacional (`1234.56`). Linhas inválidas
-aparecem esmaecidas na prévia e não são importadas.
+`descricao`/`description`, `categoria`/`category` (opcional), `conta`/`account`/
+`instituicao`/`banco` (opcional), `valor`/`amount`, `tipo`/`type` (opcional — se
+ausente, valores negativos viram despesa e positivos viram receita). Datas aceitas:
+`AAAA-MM-DD`, `DD/MM/AAAA` ou `DD-MM-AAAA`. Valores aceitam formato brasileiro
+(`1.234,56`) ou internacional (`1234.56`). Linhas inválidas aparecem esmaecidas na
+prévia e não são importadas.
 
-## 8. Limitações conhecidas / próximos passos sugeridos
+## 9. Limitações conhecidas / próximos passos sugeridos
 
 - As notificações de alerta (80%/100%) são recalculadas ao carregar os dados: para
   push notifications reais (fora do app aberto), seria necessário um Cloud Function
@@ -161,3 +201,6 @@ aparecem esmaecidas na prévia e não são importadas.
 - Multi-moeda não está previsto; o formato é fixo em `pt-BR`/BRL.
 - O seletor de período cobre de (ano atual − 10) até (ano atual + 20); para um
   intervalo ainda maior, basta ajustar os limites em `js/app.js` (`setupPeriodSelector`).
+- Editar/excluir pela tela de Transações uma transação vinculada a uma meta ou cofre
+  (`source` preenchido) não sincroniza de volta o saldo da meta/cofre — para isso use
+  sempre as ações de aportar/resgatar/depositar/retirar na própria meta/cofre.

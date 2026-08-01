@@ -1,16 +1,22 @@
 /* ==========================================================================
    STORE — camada única de acesso ao Firestore + estado reativo em memória.
    Todos os módulos leem o estado daqui e escrevem através dos métodos CRUD.
+
+   Vínculo Cofre/Metas ↔ Transações: cada depósito/retirada de um cofre e cada
+   aporte/resgate de uma meta gera (e mantém sincronizada) uma transação
+   correspondente em `transactions`, marcada com `source: {type, id}` — assim
+   ela aparece na listagem geral de movimentações e no saldo do mês/ano.
    ========================================================================== */
 
 const Store = {
     uid: null,
     state: {
-        profile: { name: '', email: '', categories: [], vaultBalance: 0 },
+        profile: { name: '', email: '', theme: 'dark', categories: [], accounts: [] },
         transactions: [],   // todas as transações do usuário (todas as datas)
         goals: [],
         budgets: [],
-        vaultMovements: [], // histórico de depósitos/retiradas do Cofre
+        vaults: [],          // cofres nomeados (sem meta/prazo obrigatórios)
+        vaultMovements: [],  // histórico de depósitos/retiradas, por cofre
         selectedYear: new Date().getFullYear(),
         selectedMonth: new Date().getMonth(), // 0-indexed
     },
@@ -36,8 +42,9 @@ const Store = {
                 this.state.profile = {
                     name: d.name || '',
                     email: d.email || '',
+                    theme: d.theme === 'light' ? 'light' : 'dark',
                     categories: d.categories && d.categories.length ? d.categories : DEFAULT_CATEGORIES,
-                    vaultBalance: d.vaultBalance || 0,
+                    accounts: d.accounts && d.accounts.length ? d.accounts : DEFAULT_ACCOUNTS,
                 };
                 this.notify();
             }
@@ -68,6 +75,14 @@ const Store = {
         );
 
         this._unsubs.push(
+            userRef.collection('vaults').orderBy('createdAt', 'asc')
+                .onSnapshot((snap) => {
+                    this.state.vaults = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    this.notify();
+                }, (err) => console.error('vaults listener error', err))
+        );
+
+        this._unsubs.push(
             userRef.collection('vaultMovements').orderBy('date', 'desc')
                 .onSnapshot((snap) => {
                     this.state.vaultMovements = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -82,6 +97,7 @@ const Store = {
     },
 
     userRef() { return db.collection('users').doc(this.uid); },
+    ts() { return firebase.firestore.FieldValue.serverTimestamp(); },
 
     // ---- Getters de período -------------------------------------------------
     transactionsForMonth(year, month) {
@@ -111,7 +127,7 @@ const Store = {
                     date: dateStr,
                     installments: { current: i + 1, total: tx.installments.total, groupId },
                     status: i === 0 ? tx.status : 'pending',
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    createdAt: this.ts(),
                 });
             }
             await batch.commit();
@@ -119,7 +135,7 @@ const Store = {
             await col.add({
                 ...tx,
                 installments: null,
-                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                createdAt: this.ts(),
             });
         }
     },
@@ -134,23 +150,76 @@ const Store = {
 
     // ---- Metas ------------------------------------------------------------
     async addGoal(goal) {
-        await this.userRef().collection('goals').add({
-            ...goal,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        const goalRef = this.userRef().collection('goals').doc();
+        const batch = db.batch();
+        batch.set(goalRef, {
+            name: goal.name,
+            targetAmount: goal.targetAmount,
+            currentAmount: goal.currentAmount || 0,
+            deadline: goal.deadline,
+            createdAt: this.ts(),
         });
+
+        // Aporte inicial (se houver) já entra como transação vinculada
+        if (goal.currentAmount > 0) {
+            const txRef = this.userRef().collection('transactions').doc();
+            batch.set(txRef, {
+                type: 'expense',
+                description: `Aporte inicial — Meta: ${goal.name}`,
+                amount: goal.currentAmount,
+                date: todayISO(),
+                category: 'Metas',
+                expenseType: 'essential',
+                paymentMethod: null,
+                account: null,
+                status: 'paid',
+                installments: null,
+                source: { type: 'goal', id: goalRef.id },
+                createdAt: this.ts(),
+            });
+        }
+        await batch.commit();
     },
     async updateGoal(id, goal) {
+        // Apenas nome/valor alvo/prazo — o saldo muda só via contributeToGoal()
         await this.userRef().collection('goals').doc(id).update(goal);
     },
     async deleteGoal(id) {
         await this.userRef().collection('goals').doc(id).delete();
     },
 
+    async contributeToGoal(goalId, { type, amount, date, note }) {
+        const goal = this.state.goals.find(g => g.id === goalId);
+        if (!goal) throw new Error('Meta não encontrada');
+
+        const goalRef = this.userRef().collection('goals').doc(goalId);
+        const txRef = this.userRef().collection('transactions').doc();
+        const batch = db.batch();
+
+        const delta = type === 'deposit' ? amount : -amount;
+        batch.update(goalRef, { currentAmount: firebase.firestore.FieldValue.increment(delta) });
+        batch.set(txRef, {
+            type: type === 'deposit' ? 'expense' : 'income',
+            description: note || (type === 'deposit' ? `Aporte — Meta: ${goal.name}` : `Resgate — Meta: ${goal.name}`),
+            amount,
+            date,
+            category: 'Metas',
+            expenseType: type === 'deposit' ? 'essential' : null,
+            paymentMethod: null,
+            account: null,
+            status: type === 'deposit' ? 'paid' : null,
+            installments: null,
+            source: { type: 'goal', id: goalId },
+            createdAt: this.ts(),
+        });
+        await batch.commit();
+    },
+
     // ---- Orçamentos / Alertas ----------------------------------------------
     async addBudget(budget) {
         await this.userRef().collection('budgets').add({
             ...budget,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            createdAt: this.ts(),
         });
     },
     async updateBudget(id, budget) {
@@ -165,23 +234,108 @@ const Store = {
         await this.userRef().update(data);
     },
 
-    // ---- Cofre (Vault) — histórico de movimentações -------------------------
+    // ---- Cofres (Vaults) — múltiplos, só com nome, sem meta/prazo -----------
+    async addVault(name) {
+        await this.userRef().collection('vaults').add({ name, createdAt: this.ts() });
+    },
+    async renameVault(id, name) {
+        await this.userRef().collection('vaults').doc(id).update({ name });
+    },
+    async deleteVault(id) {
+        const movs = this.state.vaultMovements.filter(mv => mv.vaultId === id);
+        const batch = db.batch();
+        movs.forEach(mv => {
+            batch.delete(this.userRef().collection('vaultMovements').doc(mv.id));
+            if (mv.txId) batch.delete(this.userRef().collection('transactions').doc(mv.txId));
+        });
+        batch.delete(this.userRef().collection('vaults').doc(id));
+        await batch.commit();
+    },
+
     vaultBalance() {
+        // Saldo agregado de todos os cofres — usado no card do dashboard
         return this.state.vaultMovements.reduce(
             (sum, mv) => sum + (mv.type === 'deposit' ? mv.amount : -mv.amount), 0
         );
     },
-    async addVaultMovement(mv) {
-        await this.userRef().collection('vaultMovements').add({
-            ...mv,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    vaultBalanceFor(vaultId) {
+        return this.state.vaultMovements
+            .filter(mv => mv.vaultId === vaultId)
+            .reduce((sum, mv) => sum + (mv.type === 'deposit' ? mv.amount : -mv.amount), 0);
+    },
+    movementsForVault(vaultId) {
+        return this.state.vaultMovements.filter(mv => mv.vaultId === vaultId);
+    },
+
+    async addVaultMovement(vaultId, mv) {
+        const vault = this.state.vaults.find(v => v.id === vaultId);
+        if (!vault) throw new Error('Cofre não encontrado');
+
+        const movRef = this.userRef().collection('vaultMovements').doc();
+        const txRef = this.userRef().collection('transactions').doc();
+        const batch = db.batch();
+
+        batch.set(txRef, {
+            type: mv.type === 'deposit' ? 'expense' : 'income',
+            description: mv.note || (mv.type === 'deposit' ? `Depósito — Cofre: ${vault.name}` : `Retirada — Cofre: ${vault.name}`),
+            amount: mv.amount,
+            date: mv.date,
+            category: 'Cofre',
+            expenseType: mv.type === 'deposit' ? 'essential' : null,
+            paymentMethod: null,
+            account: null,
+            status: mv.type === 'deposit' ? 'paid' : null,
+            installments: null,
+            source: { type: 'vault', id: vaultId },
+            createdAt: this.ts(),
         });
+        batch.set(movRef, {
+            vaultId, type: mv.type, amount: mv.amount, date: mv.date, note: mv.note || '',
+            txId: txRef.id,
+            createdAt: this.ts(),
+        });
+        await batch.commit();
     },
+
     async updateVaultMovement(id, mv) {
-        await this.userRef().collection('vaultMovements').doc(id).update(mv);
+        const existing = this.state.vaultMovements.find(m => m.id === id);
+        const vault = this.state.vaults.find(v => v.id === (existing && existing.vaultId));
+        const batch = db.batch();
+        const movRef = this.userRef().collection('vaultMovements').doc(id);
+        batch.update(movRef, { type: mv.type, amount: mv.amount, date: mv.date, note: mv.note || '' });
+
+        if (existing && existing.txId) {
+            const txRef = this.userRef().collection('transactions').doc(existing.txId);
+            batch.update(txRef, {
+                type: mv.type === 'deposit' ? 'expense' : 'income',
+                description: mv.note || (mv.type === 'deposit' ? `Depósito — Cofre: ${vault ? vault.name : ''}` : `Retirada — Cofre: ${vault ? vault.name : ''}`),
+                amount: mv.amount,
+                date: mv.date,
+                expenseType: mv.type === 'deposit' ? 'essential' : null,
+                status: mv.type === 'deposit' ? 'paid' : null,
+            });
+        }
+        await batch.commit();
     },
+
     async deleteVaultMovement(id) {
-        await this.userRef().collection('vaultMovements').doc(id).delete();
+        const existing = this.state.vaultMovements.find(m => m.id === id);
+        const batch = db.batch();
+        batch.delete(this.userRef().collection('vaultMovements').doc(id));
+        if (existing && existing.txId) {
+            batch.delete(this.userRef().collection('transactions').doc(existing.txId));
+        }
+        await batch.commit();
+    },
+
+    // ---- Saldo por conta/instituição financeira ------------------------------
+    balanceByAccount() {
+        const map = {};
+        this.state.transactions.forEach(t => {
+            const acc = t.account || 'Sem conta';
+            map[acc] = (map[acc] || 0) + (t.type === 'income' ? t.amount : -t.amount);
+        });
+        return map;
     },
 
     // ---- Importação em lote (CSV) -------------------------------------------
@@ -195,7 +349,7 @@ const Store = {
                 batch.set(col.doc(), {
                     ...tx,
                     installments: null,
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    createdAt: this.ts(),
                 });
             });
             await batch.commit();

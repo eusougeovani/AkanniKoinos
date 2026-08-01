@@ -3,7 +3,7 @@
    ========================================================================== */
 
 const Transactions = {
-    filters: { search: '', type: 'all', category: '', method: '', status: '' },
+    filters: { search: '', type: 'all', category: '', method: '', status: '', account: '' },
     editingId: null,
 
     init() {
@@ -43,6 +43,7 @@ const Transactions = {
         $('#txCategoryFilter').addEventListener('change', (e) => { this.filters.category = e.target.value; this.render(); });
         $('#txMethodFilter').addEventListener('change', (e) => { this.filters.method = e.target.value; this.render(); });
         $('#txStatusFilter').addEventListener('change', (e) => { this.filters.status = e.target.value; this.render(); });
+        $('#txAccountFilter').addEventListener('change', (e) => { this.filters.account = e.target.value; this.render(); });
 
         $('#txTableBody').addEventListener('click', (e) => {
             const editBtn = e.target.closest('[data-edit]');
@@ -63,6 +64,17 @@ const Transactions = {
         if (budgetSel) budgetSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
     },
 
+    populateAccountSelects() {
+        const accs = Store.state.profile.accounts || DEFAULT_ACCOUNTS;
+        const filterSel = $('#txAccountFilter');
+        const modalSel = $('#txAccount');
+        const currentFilter = filterSel.value;
+
+        filterSel.innerHTML = '<option value="">Conta</option>' + accs.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+        filterSel.value = currentFilter;
+        modalSel.innerHTML = '<option value="">Sem conta específica</option>' + accs.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+    },
+
     setType(type) {
         $$('#txModalOverlay [data-type]').forEach(b => b.classList.toggle('active', b.dataset.type === type));
         const isExpense = type === 'expense';
@@ -75,6 +87,7 @@ const Transactions = {
     openModal(id = null) {
         this.editingId = id;
         this.populateCategorySelects();
+        this.populateAccountSelects();
         $('#txId').value = id || '';
         $('#txDeleteBtn').classList.toggle('hidden-block', !id);
 
@@ -87,6 +100,7 @@ const Transactions = {
             $('#txAmount').value = tx.amount || '';
             $('#txDate').value = tx.date || todayISO();
             $('#txCategory').value = tx.category || '';
+            $('#txAccount').value = tx.account || '';
             $('#txExpenseType').value = tx.expenseType || 'essential';
             $('#txStatus').value = tx.status || 'paid';
             $$('.method-opt').forEach(b => b.classList.toggle('active', b.dataset.method === tx.paymentMethod));
@@ -99,6 +113,7 @@ const Transactions = {
             $('#txDesc').value = '';
             $('#txAmount').value = '';
             $('#txDate').value = todayISO();
+            $('#txAccount').value = '';
             $('#txExpenseType').value = 'essential';
             $('#txStatus').value = 'paid';
             $('#txHasInstallments').checked = false;
@@ -121,13 +136,14 @@ const Transactions = {
         const amount = parseFloat($('#txAmount').value);
         const date = $('#txDate').value;
         const category = $('#txCategory').value;
+        const account = $('#txAccount').value || null;
 
         if (!description || !amount || amount <= 0 || !date || !category) {
             toast('Preencha descrição, valor, data e categoria.', 'error');
             return;
         }
 
-        const payload = { type, description, amount, date, category };
+        const payload = { type, description, amount, date, category, account };
 
         if (type === 'expense') {
             payload.expenseType = $('#txExpenseType').value;
@@ -175,13 +191,14 @@ const Transactions = {
     },
 
     filteredList() {
-        const { search, type, category, method, status } = this.filters;
+        const { search, type, category, method, status, account } = this.filters;
         const y = Store.state.selectedYear, m = Store.state.selectedMonth;
         return Store.transactionsForMonth(y, m).filter(t => {
             if (type !== 'all' && t.type !== type) return false;
             if (category && t.category !== category) return false;
             if (method && t.paymentMethod !== method) return false;
             if (status && t.status !== status) return false;
+            if (account && t.account !== account) return false;
             if (search) {
                 const hay = `${t.description} ${t.category}`.toLowerCase();
                 if (!hay.includes(search)) return false;
@@ -192,16 +209,18 @@ const Transactions = {
 
     render() {
         this.populateCategorySelects();
+        this.populateAccountSelects();
         const list = this.filteredList();
         const tbody = $('#txTableBody');
 
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:40px; color:var(--text-tertiary)">Nenhuma transação encontrada para este período/filtro.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:40px; color:var(--text-tertiary)">Nenhuma transação encontrada para este período/filtro.</td></tr>`;
         } else {
             tbody.innerHTML = list.map(t => {
                 const installTag = t.installments && t.installments.total > 1
                     ? ` · ${t.installments.current}/${t.installments.total}`
                     : '';
+                const sourceTag = t.source ? ` · <span style="color:var(--mint)">${t.source.type === 'vault' ? 'Cofre' : 'Meta'} vinculado</span>` : '';
                 return `
         <tr>
           <td>
@@ -209,11 +228,12 @@ const Transactions = {
               <span class="tx-bar ${t.type}"></span>
               <div class="tx-main">
                 <strong>${escapeHtml(t.description)}</strong>
-                <span>${t.type === 'expense' ? (EXPENSE_TYPE_LABELS[t.expenseType] || '') : 'Receita'}${installTag}</span>
+                <span>${t.type === 'expense' ? (EXPENSE_TYPE_LABELS[t.expenseType] || '') : 'Receita'}${installTag}${sourceTag}</span>
               </div>
             </div>
           </td>
           <td>${escapeHtml(t.category)}</td>
+          <td>${t.account ? escapeHtml(t.account) : '—'}</td>
           <td>${t.paymentMethod ? escapeHtml(t.paymentMethod) : '—'}</td>
           <td>${formatDateBR(t.date)}</td>
           <td>${t.type === 'expense' ? `<span class="pill ${t.status}">${t.status === 'paid' ? 'Pago' : 'Pendente'}</span>` : '<span class="pill paid">Recebido</span>'}</td>

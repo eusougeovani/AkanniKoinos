@@ -28,7 +28,13 @@ service cloud.firestore {
         allow create, update: if isOwner(userId) && isValidBudget();
       }
 
-      // Movimentações do Cofre (depósitos e retiradas)
+      // Cofres nomeados (sem meta/prazo obrigatórios)
+      match /vaults/{vaultId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidVault();
+      }
+
+      // Movimentações do Cofre (depósitos e retiradas), vinculadas a um cofre
       match /vaultMovements/{movId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId) && isValidVaultMovement();
@@ -75,11 +81,17 @@ service cloud.firestore {
         && d.limit is number && d.limit > 0;
     }
 
+    function isValidVault() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0;
+    }
+
     function isValidVaultMovement() {
       let d = request.resource.data;
       return d.type in ['deposit', 'withdraw']
         && d.amount is number && d.amount > 0
-        && d.date is string;
+        && d.date is string
+        && d.vaultId is string;
     }
   }
 }

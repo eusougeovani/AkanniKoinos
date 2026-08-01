@@ -16,16 +16,6 @@ const Alerts = {
             const row = e.target.closest('[data-budget-edit]');
             if (row) this.openModal(row.dataset.budgetEdit);
         });
-
-        $('#notifBtn').addEventListener('click', (e) => {
-            e.stopPropagation();
-            $('#notifPanel').classList.toggle('show');
-        });
-        document.addEventListener('click', (e) => {
-            if (!e.target.closest('#notifPanel') && !e.target.closest('#notifBtn')) {
-                $('#notifPanel').classList.remove('show');
-            }
-        });
     },
 
     openModal(id = null) {
@@ -128,11 +118,16 @@ const Alerts = {
             }
         });
 
-        $('#notifDot').classList.toggle('show', alerts.length > 0);
-        const listEl = $('#notifList');
+        $('#profileAlertDot').classList.toggle('show', alerts.length > 0);
+
+        const area = $('#notifInline');
+        const listEl = $('#notifInlineList');
         if (alerts.length === 0) {
-            listEl.innerHTML = `<div class="notif-empty">Tudo sob controle por aqui.</div>`;
+            // Nada para mostrar: a área inteira some, sem estado vazio
+            area.classList.add('hidden-block');
+            listEl.innerHTML = '';
         } else {
+            area.classList.remove('hidden-block');
             listEl.innerHTML = alerts.map(a => `
         <div class="notif-item ${a.level}">
           <div class="ic">

@@ -3,6 +3,15 @@
 
 <head>
     <meta charset="UTF-8">
+    <script>
+        // Aplica o tema salvo antes da primeira pintura, evitando flash de tema errado
+        (function () {
+            try {
+                var t = localStorage.getItem('koinos-theme');
+                if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
+            } catch (e) { }
+        })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <meta name="author" content="GeoCODE Programmer | Geovani Santos">
     <meta name="theme-color" content="#00684A">
@@ -16,13 +25,6 @@
     <meta name="apple-mobile-web-app-title" content="KOINOS" />
     <link rel="manifest" href="site.webmanifest" />
     <title>KOINOS | Controle Financeiro</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.29/jspdf.plugin.autotable.min.js"></script>
     <link rel="stylesheet" href="css/style.css">
 </head>
 
@@ -162,15 +164,13 @@
                                 </svg>
                             </button>
                         </div>
-                        <button class="icon-btn" id="notifBtn" title="Notificações">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-                            </svg>
-                            <span class="dot" id="notifDot"></span>
-                            <span class="ctrl-label">Alertas de gastos</span>
-                        </button>
+
+                        <!-- Área de alertas: só aparece quando existe pelo menos 1 alerta -->
+                        <div class="notif-inline hidden-block" id="notifInline">
+                            <div class="notif-inline-title">Alertas de gastos</div>
+                            <div id="notifInlineList"></div>
+                        </div>
+
                         <button class="icon-btn" id="topbarLogoutBtn" title="Sair">
                             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -181,7 +181,10 @@
                         </button>
                     </div>
                     <button class="profile-chip" id="profileChip">
-                        <span class="avatar-fallback" id="avatarFallback">--</span>
+                        <span class="avatar-wrap">
+                            <span class="avatar-fallback" id="avatarFallback">--</span>
+                            <span class="alert-dot" id="profileAlertDot"></span>
+                        </span>
                         <span class="uname" id="uName">Carregando…</span>
                         <svg class="chip-caret" width="13" height="13" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -190,10 +193,6 @@
                     </button>
                 </div>
 
-                <div class="notif-panel" id="notifPanel">
-                    <h4>Alertas de gastos</h4>
-                    <div class="notif-list" id="notifList"></div>
-                </div>
             </header>
 
             <main class="content">
@@ -283,6 +282,14 @@
                             <div class="chart-wrap"><canvas id="chartYearCompare"></canvas></div>
                         </div>
                     </div>
+
+                    <div class="card" style="margin-bottom:16px;">
+                        <div class="card-head">
+                            <h3>Saldo por conta / instituição</h3>
+                            <span class="tag">Todo o período</span>
+                        </div>
+                        <div id="accountBalanceList"></div>
+                    </div>
                 </section>
 
                 <!-- ============ TRANSACTIONS ============ -->
@@ -313,6 +320,9 @@
                         <select class="filter-select" id="txCategoryFilter">
                             <option value="">Categoria</option>
                         </select>
+                        <select class="filter-select" id="txAccountFilter">
+                            <option value="">Conta</option>
+                        </select>
                         <select class="filter-select" id="txMethodFilter">
                             <option value="">Método</option>
                             <option value="PIX">PIX</option>
@@ -334,6 +344,7 @@
                                 <tr>
                                     <th>Descrição</th>
                                     <th>Categoria</th>
+                                    <th>Conta</th>
                                     <th>Método</th>
                                     <th>Data</th>
                                     <th>Status</th>
@@ -371,45 +382,81 @@
 
                 <!-- ============ VAULT (COFRE) ============ -->
                 <section class="view" id="view-vault">
-                    <div class="page-head">
-                        <div>
-                            <h2>Cofre</h2>
-                            <p class="desc">Reserva separada das transações do dia a dia, com histórico de depósitos e
-                                retiradas.</p>
-                        </div>
-                        <button class="btn btn-primary" id="newVaultMovBtn" style="width:auto; padding:11px 18px;">+
-                            Nova movimentação</button>
-                    </div>
 
-                    <div class="stat-grid" style="grid-template-columns: 1fr; max-width:320px; margin-bottom:20px;">
-                        <div class="stat-card">
-                            <div class="label">Saldo atual do Cofre <span class="icon-badge amber"><svg width="14"
-                                        height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                        stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                                        <rect x="2" y="7" width="20" height="13" rx="2" />
-                                        <path d="M16 3.5V7M6 21v-4M2 11h20" />
-                                        <circle cx="16" cy="14" r="2" />
-                                    </svg></span></div>
-                            <div class="value num" id="vaultBalanceValue">R$ 0,00</div>
+                    <!-- Nível 1: grade de cofres -->
+                    <div id="vaultListLevel">
+                        <div class="page-head">
+                            <div>
+                                <h2>Cofres</h2>
+                                <p class="desc">Reservas nomeadas, separadas do dia a dia — sem meta nem prazo
+                                    obrigatórios.</p>
+                            </div>
+                        </div>
+                        <div class="goal-grid" id="vaultGrid">
+                            <button class="add-goal-card" id="addVaultBtn">
+                                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-linecap="round">
+                                    <path d="M12 5v14M5 12h14" />
+                                </svg>
+                                Novo cofre
+                            </button>
                         </div>
                     </div>
 
-                    <div class="table-wrap">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>Data</th>
-                                    <th>Tipo</th>
-                                    <th>Observação</th>
-                                    <th style="text-align:right">Valor</th>
-                                    <th></th>
-                                </tr>
-                            </thead>
-                            <tbody id="vaultTableBody"></tbody>
-                        </table>
-                        <div class="pagination">
-                            <span id="vaultCount">0 movimentações</span>
-                            <span></span>
+                    <!-- Nível 2: detalhe de um cofre -->
+                    <div class="hidden-block" id="vaultDetailLevel">
+                        <button class="btn btn-ghost" id="vaultBackBtn"
+                            style="width:auto; padding:9px 14px; margin-bottom:16px;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M15 18l-6-6 6-6" />
+                            </svg>
+                            Voltar aos cofres
+                        </button>
+
+                        <div class="page-head">
+                            <div>
+                                <h2 id="vaultDetailName">—</h2>
+                                <p class="desc">Histórico de depósitos e retiradas deste cofre.</p>
+                            </div>
+                            <div style="display:flex; gap:10px;">
+                                <button class="btn btn-danger" id="deleteVaultBtn"
+                                    style="width:auto; padding:11px 16px;">Excluir cofre</button>
+                                <button class="btn btn-primary" id="newVaultMovBtn"
+                                    style="width:auto; padding:11px 18px;">+ Nova movimentação</button>
+                            </div>
+                        </div>
+
+                        <div class="stat-grid" style="grid-template-columns: 1fr; max-width:320px; margin-bottom:20px;">
+                            <div class="stat-card">
+                                <div class="label">Saldo deste cofre <span class="icon-badge amber"><svg width="14"
+                                            height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                            stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                            <rect x="2" y="7" width="20" height="13" rx="2" />
+                                            <path d="M16 3.5V7M6 21v-4M2 11h20" />
+                                            <circle cx="16" cy="14" r="2" />
+                                        </svg></span></div>
+                                <div class="value num" id="vaultBalanceValue">R$ 0,00</div>
+                            </div>
+                        </div>
+
+                        <div class="table-wrap">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Data</th>
+                                        <th>Tipo</th>
+                                        <th>Observação</th>
+                                        <th style="text-align:right">Valor</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="vaultTableBody"></tbody>
+                            </table>
+                            <div class="pagination">
+                                <span id="vaultCount">0 movimentações</span>
+                                <span></span>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -473,7 +520,7 @@
                         <div>
                             <h2>Importar CSV</h2>
                             <p class="desc">Traga seu histórico de outra planilha ou banco. Colunas esperadas: data,
-                                descrição, categoria, valor, tipo.</p>
+                                descrição, categoria, conta (opcional), valor, tipo.</p>
                         </div>
                     </div>
                     <div class="card">
@@ -500,6 +547,7 @@
                                             <th>Data</th>
                                             <th>Descrição</th>
                                             <th>Categoria</th>
+                                            <th>Conta</th>
                                             <th>Tipo</th>
                                             <th style="text-align:right">Valor</th>
                                         </tr>
@@ -520,10 +568,11 @@
                     <div class="page-head">
                         <div>
                             <h2>Configurações</h2>
-                            <p class="desc">Preferências da conta.</p>
+                            <p class="desc">Preferências da conta e da aparência do app.</p>
                         </div>
                     </div>
-                    <div class="card" style="max-width:480px;">
+
+                    <div class="card" style="max-width:480px; margin-bottom:16px;">
                         <div class="form-group">
                             <label>Nome</label>
                             <input type="text" id="settingsName">
@@ -536,10 +585,40 @@
                             <label>Categorias personalizadas (separadas por vírgula)</label>
                             <textarea id="settingsCategories" rows="3"></textarea>
                         </div>
+                        <div class="form-group">
+                            <label>Contas / instituições financeiras (separadas por vírgula)</label>
+                            <textarea id="settingsAccounts" rows="2"
+                                placeholder="Ex: Carteira, PicPay, Caixa, Mercado Pago, Banese"></textarea>
+                        </div>
                         <button class="btn btn-primary" id="saveSettingsBtn"
                             style="width:auto;padding:11px 18px;">Salvar</button>
                         <button class="btn btn-ghost" id="logoutBtn"
                             style="width:auto;padding:11px 18px; margin-left:10px;">Sair</button>
+                    </div>
+
+                    <div class="card" style="max-width:480px;">
+                        <div class="theme-row">
+                            <div>
+                                <h3 style="font-size:14px; margin-bottom:4px;">Aparência</h3>
+                                <p class="desc" style="margin:0;">Escolha entre o tema escuro (padrão) ou claro.</p>
+                            </div>
+                            <button class="theme-switch" id="themeSwitch" role="switch" aria-checked="false"
+                                title="Alternar tema claro/escuro">
+                                <svg class="theme-icon sun" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                                    stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                    stroke-linejoin="round">
+                                    <circle cx="12" cy="12" r="4" />
+                                    <path
+                                        d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                                </svg>
+                                <span class="theme-switch-knob"></span>
+                                <svg class="theme-icon moon" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                                    stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                    stroke-linejoin="round">
+                                    <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+                                </svg>
+                            </button>
+                        </div>
                     </div>
                 </section>
 
@@ -595,6 +674,11 @@
                             <option value="recurring">Recorrente</option>
                         </select>
                     </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Conta / instituição financeira</label>
+                    <select id="txAccount"></select>
                 </div>
 
                 <div class="form-group hidden-block" id="txMethodGroup">
@@ -691,8 +775,8 @@
                         <label>Valor alvo (R$)</label>
                         <input type="number" id="goalTarget" step="0.01" min="0" data-money>
                     </div>
-                    <div class="form-group">
-                        <label>Valor atual (R$)</label>
+                    <div class="form-group" id="goalCurrentGroup">
+                        <label>Valor inicial (R$)</label>
                         <input type="number" id="goalCurrent" step="0.01" min="0" data-money value="0">
                     </div>
                 </div>
@@ -705,6 +789,71 @@
                 <button class="btn btn-ghost" id="goalCancelBtn">Cancelar</button>
                 <button class="btn btn-danger hidden-block" id="goalDeleteBtn">Excluir</button>
                 <button class="btn btn-primary" id="goalSaveBtn">Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ GOAL CONTRIBUTION MODAL (aportar/resgatar) ============ -->
+    <div class="modal-overlay" id="goalContribModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3 id="goalContribTitle">Movimentar meta</h3>
+                <button class="modal-close" id="goalContribModalClose">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="goalContribId">
+                <div class="type-toggle">
+                    <button type="button" data-gtype="deposit" class="active">Aportar</button>
+                    <button type="button" data-gtype="withdraw">Resgatar</button>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Valor (R$)</label>
+                        <input type="number" id="goalContribAmount" step="0.01" min="0" data-money placeholder="0,00">
+                    </div>
+                    <div class="form-group">
+                        <label>Data</label>
+                        <input type="date" id="goalContribDate">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Observação (opcional)</label>
+                    <input type="text" id="goalContribNote" placeholder="Ex: Aporte do mês, resgate para emergência…">
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="goalContribCancelBtn">Cancelar</button>
+                <button class="btn btn-primary" id="goalContribSaveBtn">Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ NEW VAULT (name only) MODAL ============ -->
+    <div class="modal-overlay" id="newVaultModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3>Novo cofre</h3>
+                <button class="modal-close" id="newVaultModalClose">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Nome do cofre</label>
+                    <input type="text" id="newVaultName" placeholder="Ex: Viagem, Emergência, Presente…">
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="newVaultCancelBtn">Cancelar</button>
+                <button class="btn btn-primary" id="newVaultSaveBtn">Criar cofre</button>
             </div>
         </div>
     </div>
