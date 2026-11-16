@@ -1996,3 +1996,23 @@ tbody tr:last-child td {
         min-width: auto;
     }
 }
+
+/* ==========================================================================
+   CONTAS
+   ========================================================================== */
+.acc-balance {
+    font-size: 22px;
+    font-weight: 700;
+}
+
+.acc-balance.positive {
+    color: var(--mint);
+}
+
+.acc-balance.negative {
+    color: var(--coral);
+}
+
+.goal-card.archived {
+    opacity: .6;
+}
