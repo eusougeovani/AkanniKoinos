@@ -25,9 +25,12 @@ async function ensureUserDocument(user, extra = {}) {
 // ---------------------------------------------------------------------------
 if ($('#loginForm')) {
 
-    // Se já estiver logado, pula direto pro app
+    // Se já estiver logado, pula direto pro app.
+    // No cadastro/Google o observer dispara ANTES de o nome/documento serem gravados;
+    // o flag evita o redirecionamento precoce (cada fluxo redireciona sozinho ao terminar).
+    let authFlowBusy = false;
     auth.onAuthStateChanged((user) => {
-        if (user) window.location.href = 'app.html';
+        if (user && !authFlowBusy) window.location.href = 'app.html';
     });
 
     $('#showRegister').addEventListener('click', (e) => {
@@ -65,6 +68,7 @@ if ($('#loginForm')) {
         const errBox = $('#registerError');
         errBox.classList.remove('show');
         setButtonLoading(btn, true, 'Criando…');
+        authFlowBusy = true;
         try {
             const name = $('#regName').value.trim();
             const email = $('#regEmail').value.trim();
@@ -83,6 +87,7 @@ if ($('#loginForm')) {
     $('#googleLoginBtn').addEventListener('click', async () => {
         const btn = $('#googleLoginBtn');
         setButtonLoading(btn, true, 'Conectando…');
+        authFlowBusy = true;
         try {
             const result = await auth.signInWithPopup(googleProvider);
             await ensureUserDocument(result.user);

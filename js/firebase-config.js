@@ -33,3 +33,9 @@ const DEFAULT_CATEGORIES = [
     "Lazer", "Assinaturas", "Compras", "Investimentos",
     "Salário", "Freelance", "Outros"
 ];
+
+// Contas/instituições padrão (editáveis em Configurações). Usadas quando o perfil ainda não tem contas.
+const DEFAULT_ACCOUNTS = [
+    "Carteira", "Nubank", "Itaú", "Bradesco", "Banco do Brasil",
+    "Caixa", "Inter", "Santander"
+];

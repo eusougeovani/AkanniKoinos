@@ -107,6 +107,11 @@ const Store = {
     transactionsForYear(year) {
         return this.state.transactions.filter(t => t.date && t.date.startsWith(String(year)));
     },
+    // Transações vinculadas a metas/cofres (source) são movimentações internas,
+    // não receita/despesa real: ficam fora de entradas, saídas, categorias e limites.
+    operational(list) {
+        return list.filter(t => !t.source);
+    },
 
     // ---- Transações -----------------------------------------------------------
     async addTransaction(tx) {
@@ -115,15 +120,20 @@ const Store = {
         if (tx.type === 'expense' && tx.installments && tx.installments.total > 1) {
             const batch = db.batch();
             const groupId = uid();
-            const perAmount = Math.round((tx.amount / tx.installments.total) * 100) / 100;
+            // Divide em centavos: a diferença do arredondamento vai para a 1ª parcela (soma sempre fecha)
+            const totalCents = Math.round(tx.amount * 100);
+            const baseCents = Math.floor(totalCents / tx.installments.total);
+            const firstCents = baseCents + (totalCents - baseCents * tx.installments.total);
             const [y, m, d] = tx.date.split('-').map(Number);
             for (let i = 0; i < tx.installments.total; i++) {
-                const dt = new Date(y, (m - 1) + i, d);
+                // Dia 31 em mês com 30 dias (ou fevereiro) cai no último dia do mês, sem "pular" de mês
+                const lastDay = new Date(y, (m - 1) + i + 1, 0).getDate();
+                const dt = new Date(y, (m - 1) + i, Math.min(d, lastDay));
                 const dateStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
                 const docRef = col.doc();
                 batch.set(docRef, {
                     ...tx,
-                    amount: perAmount,
+                    amount: (i === 0 ? firstCents : baseCents) / 100,
                     date: dateStr,
                     installments: { current: i + 1, total: tx.installments.total, groupId },
                     status: i === 0 ? tx.status : 'pending',
@@ -141,11 +151,35 @@ const Store = {
     },
 
     async updateTransaction(id, tx) {
+        const existing = this.state.transactions.find(t => t.id === id);
+        if (existing && existing.source) {
+            throw new Error('Transação vinculada a meta/cofre: edite pela tela correspondente.');
+        }
         await this.userRef().collection('transactions').doc(id).update(tx);
     },
 
+    // Excluir uma transação vinculada também desfaz o efeito na meta/cofre (mantém tudo consistente)
     async deleteTransaction(id) {
-        await this.userRef().collection('transactions').doc(id).delete();
+        const tx = this.state.transactions.find(t => t.id === id);
+        const batch = db.batch();
+        batch.delete(this.userRef().collection('transactions').doc(id));
+
+        if (tx && tx.source) {
+            if (tx.source.type === 'goal') {
+                const goal = this.state.goals.find(g => g.id === tx.source.id);
+                if (goal) {
+                    // aporte (expense) aumentou a meta; resgate (income) diminuiu — desfaz o inverso
+                    const delta = tx.type === 'expense' ? -tx.amount : tx.amount;
+                    batch.update(this.userRef().collection('goals').doc(goal.id), {
+                        currentAmount: firebase.firestore.FieldValue.increment(delta),
+                    });
+                }
+            } else if (tx.source.type === 'vault') {
+                const mv = this.state.vaultMovements.find(m => m.txId === id);
+                if (mv) batch.delete(this.userRef().collection('vaultMovements').doc(mv.id));
+            }
+        }
+        await batch.commit();
     },
 
     // ---- Metas ------------------------------------------------------------
@@ -243,13 +277,18 @@ const Store = {
     },
     async deleteVault(id) {
         const movs = this.state.vaultMovements.filter(mv => mv.vaultId === id);
-        const batch = db.batch();
+        const refs = [];
         movs.forEach(mv => {
-            batch.delete(this.userRef().collection('vaultMovements').doc(mv.id));
-            if (mv.txId) batch.delete(this.userRef().collection('transactions').doc(mv.txId));
+            refs.push(this.userRef().collection('vaultMovements').doc(mv.id));
+            if (mv.txId) refs.push(this.userRef().collection('transactions').doc(mv.txId));
         });
-        batch.delete(this.userRef().collection('vaults').doc(id));
-        await batch.commit();
+        // Lotes de até 400 operações (limite do Firestore é 500); o cofre em si é apagado por último
+        for (let i = 0; i < refs.length; i += 400) {
+            const batch = db.batch();
+            refs.slice(i, i + 400).forEach(r => batch.delete(r));
+            await batch.commit();
+        }
+        await this.userRef().collection('vaults').doc(id).delete();
     },
 
     vaultBalance() {

@@ -121,7 +121,12 @@ const App = {
     setupProfileChip(user) {
         $('#uName').textContent = user.displayName || user.email;
         if (user.photoURL) {
-            $('#avatarFallback').outerHTML = `<img src="${user.photoURL}" id="avatarFallback" alt="">`;
+            const img = document.createElement('img');
+            img.id = 'avatarFallback';
+            img.alt = '';
+            img.referrerPolicy = 'no-referrer';
+            img.src = user.photoURL;
+            $('#avatarFallback').replaceWith(img);
         } else {
             $('#avatarFallback').textContent = initials(user.displayName || user.email);
         }

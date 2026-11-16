@@ -57,11 +57,16 @@ const Transactions = {
         const modalSel = $('#txCategory');
         const budgetSel = $('#budgetCategory');
         const currentFilter = filterSel.value;
+        const currentModal = modalSel.value;
+        const currentBudget = budgetSel ? budgetSel.value : '';
 
         filterSel.innerHTML = '<option value="">Categoria</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
         filterSel.value = currentFilter;
         modalSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
         if (budgetSel) budgetSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        // Um snapshot do Firestore re-renderiza a lista; não pode apagar o que o usuário já escolheu no modal aberto
+        if (currentModal && cats.includes(currentModal)) modalSel.value = currentModal;
+        if (budgetSel && currentBudget && cats.includes(currentBudget)) budgetSel.value = currentBudget;
     },
 
     populateAccountSelects() {
@@ -69,10 +74,23 @@ const Transactions = {
         const filterSel = $('#txAccountFilter');
         const modalSel = $('#txAccount');
         const currentFilter = filterSel.value;
+        const currentModal = modalSel.value;
 
         filterSel.innerHTML = '<option value="">Conta</option>' + accs.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
         filterSel.value = currentFilter;
         modalSel.innerHTML = '<option value="">Sem conta específica</option>' + accs.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+        if (currentModal && accs.includes(currentModal)) modalSel.value = currentModal;
+    },
+
+    // Transação vinculada a meta/cofre: modal só para consulta/exclusão (a exclusão desfaz o efeito no saldo)
+    setLinkedMode(linked, tx) {
+        $('#txSaveBtn').classList.toggle('hidden-block', linked);
+        $$('#txModalOverlay input, #txModalOverlay select').forEach(el => { el.disabled = linked; });
+        if (linked && tx) {
+            $('#txModalTitle').textContent = tx.source.type === 'vault'
+                ? 'Vinculada ao Cofre — edite pelo Cofre'
+                : 'Vinculada a uma Meta — só exclusão';
+        }
     },
 
     setType(type) {
@@ -86,6 +104,7 @@ const Transactions = {
 
     openModal(id = null) {
         this.editingId = id;
+        this.setLinkedMode(false);
         this.populateCategorySelects();
         this.populateAccountSelects();
         $('#txId').value = id || '';
@@ -105,8 +124,10 @@ const Transactions = {
             $('#txStatus').value = tx.status || 'paid';
             $$('.method-opt').forEach(b => b.classList.toggle('active', b.dataset.method === tx.paymentMethod));
             $('#txHasInstallments').checked = false;
-            $('#txHasInstallments').closest('.form-row').classList.toggle('hidden-block', !!(tx.installments && tx.installments.total > 1));
+            // Parcelamento só se define na criação (editar uma parcela não pode recriar/zerar o grupo)
+            $('#txInstallmentGroup').classList.add('hidden-block');
             $('#txInstallmentCount').disabled = true;
+            if (tx.source) this.setLinkedMode(true, tx);
         } else {
             $('#txModalTitle').textContent = 'Nova transação';
             this.setType('income');
@@ -119,7 +140,7 @@ const Transactions = {
             $('#txHasInstallments').checked = false;
             $('#txInstallmentCount').value = 2;
             $('#txInstallmentCount').disabled = true;
-            $('#txInstallmentGroup').classList.remove('hidden-block');
+            // (visibilidade do bloco de parcelas é controlada por setType: só aparece em despesa)
             $$('.method-opt').forEach((b, i) => b.classList.toggle('active', i === 0));
         }
         $('#txModalOverlay').classList.add('show');
@@ -149,13 +170,15 @@ const Transactions = {
             payload.expenseType = $('#txExpenseType').value;
             payload.paymentMethod = ($('.method-opt.active') || {}).dataset ? $('.method-opt.active').dataset.method : 'PIX';
             payload.status = $('#txStatus').value;
-            const hasInstallments = $('#txHasInstallments').checked;
-            payload.installments = hasInstallments ? { total: parseInt($('#txInstallmentCount').value, 10) || 2 } : null;
+            // Só na criação: ao editar, o campo `installments` não é enviado e a parcela mantém seu "2/5"
+            if (!this.editingId) {
+                const hasInstallments = $('#txHasInstallments').checked;
+                payload.installments = hasInstallments ? { total: parseInt($('#txInstallmentCount').value, 10) || 2 } : null;
+            }
         } else {
             payload.expenseType = null;
             payload.paymentMethod = null;
             payload.status = 'paid';
-            payload.installments = null;
         }
 
         const btn = $('#txSaveBtn');
@@ -179,7 +202,11 @@ const Transactions = {
 
     async remove() {
         if (!this.editingId) return;
-        if (!confirm('Excluir esta transação?')) return;
+        const target = Store.state.transactions.find(t => t.id === this.editingId);
+        const msg = target && target.source
+            ? 'Excluir esta transação? O saldo da meta/cofre vinculado será ajustado.'
+            : 'Excluir esta transação?';
+        if (!confirm(msg)) return;
         try {
             await Store.deleteTransaction(this.editingId);
             toast('Transação excluída.');

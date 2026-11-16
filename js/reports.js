@@ -35,16 +35,20 @@ const Reports = {
 
         this.addHeader(doc, `Extrato — ${this.monthName(m)} de ${y}`, `Gerado em ${new Date().toLocaleDateString('pt-BR')}`);
 
-        const income = tx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-        const expense = tx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+        // Entradas/saídas reais: aportes e resgates de metas/cofres aparecem à parte
+        const op = Store.operational(tx);
+        const income = op.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+        const expense = op.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+        const saved = tx.filter(t => t.source).reduce((s, t) => s + (t.type === 'expense' ? t.amount : -t.amount), 0);
 
         doc.setFontSize(10);
         doc.text(`Entradas: ${formatBRL(income)}`, 14, 44);
         doc.text(`Saídas: ${formatBRL(expense)}`, 14, 50);
         doc.text(`Saldo do mês: ${formatBRL(income - expense)}`, 14, 56);
+        doc.text(`Guardado em metas/cofres (líquido): ${formatBRL(saved)}`, 14, 62);
 
         doc.autoTable({
-            startY: 64,
+            startY: 70,
             head: [['Data', 'Descrição', 'Categoria', 'Conta', 'Método', 'Status', 'Valor']],
             body: tx.map(t => [
                 formatDateBR(t.date),
@@ -62,7 +66,7 @@ const Reports = {
 
         if (tx.length === 0) {
             doc.setFontSize(10);
-            doc.text('Nenhuma transação neste período.', 14, 70);
+            doc.text('Nenhuma transação neste período.', 14, 76);
         }
 
         doc.save(`akanni-koinos_extrato_${y}-${String(m + 1).padStart(2, '0')}.pdf`);
@@ -78,7 +82,7 @@ const Reports = {
         this.addHeader(doc, `Extrato anual — ${y}`, `Gerado em ${new Date().toLocaleDateString('pt-BR')}`);
 
         const monthlyRows = Array.from({ length: 12 }, (_, m) => {
-            const mtx = tx.filter(t => Number(t.date.slice(5, 7)) - 1 === m);
+            const mtx = Store.operational(tx).filter(t => Number(t.date.slice(5, 7)) - 1 === m);
             const income = mtx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
             const expense = mtx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
             return [this.monthName(m), formatBRL(income), formatBRL(expense), formatBRL(income - expense)];
@@ -94,7 +98,7 @@ const Reports = {
         });
 
         const byCat = {};
-        tx.filter(t => t.type === 'expense').forEach(t => { byCat[t.category] = (byCat[t.category] || 0) + t.amount; });
+        Store.operational(tx).filter(t => t.type === 'expense').forEach(t => { byCat[t.category] = (byCat[t.category] || 0) + t.amount; });
         const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => [c, formatBRL(v)]);
 
         doc.autoTable({

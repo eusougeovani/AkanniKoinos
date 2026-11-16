@@ -1,5 +1,11 @@
 /* ==========================================================================
    DASHBOARD — cards de estatística e gráficos
+
+   Convenções:
+   - "Saldo global" e "Evolução" = dinheiro disponível (inclui aportes/resgates de metas e cofres).
+   - Entradas, Saídas, "Saldo do mês" (resultado), categorias, tipos e comparativo anual
+     usam só transações operacionais (sem `source`), pois aportes em metas/cofres são
+     movimentações internas, não receita/despesa.
    ========================================================================== */
 
 const EXPENSE_TYPE_LABELS = {
@@ -14,24 +20,77 @@ const EXPENSE_TYPE_COLORS = {
 };
 
 const Dashboard = {
+    _wraps: {},
 
     render() {
         const { transactions } = Store.state;
         const y = Store.state.selectedYear, m = Store.state.selectedMonth;
         const monthTx = Store.transactionsForMonth(y, m);
+        const opMonthTx = Store.operational(monthTx);
 
-        this.renderStats(transactions, monthTx);
+        this.renderStats(transactions, opMonthTx);
         this.renderEvolutionChart(transactions);
-        this.renderExpenseTypeChart(monthTx);
-        this.renderCategoryChart(monthTx);
-        this.renderYearCompareChart(transactions, y);
+        this.renderExpenseTypeChart(opMonthTx);
+        this.renderCategoryChart(opMonthTx);
+        this.renderYearCompareChart(y);
         this.renderAccountBalances();
     },
 
-    renderStats(allTx, monthTx) {
-        const globalBalance = allTx.reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0);
-        const income = monthTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-        const expense = monthTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    // ---- Helpers -----------------------------------------------------------
+    net(list) {
+        return list.reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
+    },
+
+    // Série de saldo acumulado dos últimos 12 meses até o mês selecionado.
+    // Compara datas como string ISO (YYYY-MM-DD): evita o deslocamento de fuso do `new Date('YYYY-MM-DD')`.
+    cashSeries(allTx) {
+        const base = new Date(Store.state.selectedYear, Store.state.selectedMonth, 1);
+        const start = new Date(base.getFullYear(), base.getMonth() - 11, 1);
+        const startKey = `${monthKey(start.getFullYear(), start.getMonth())}-01`;
+
+        let running = this.net(allTx.filter(t => t.date && t.date < startKey));
+        const labels = [], values = [];
+        for (let i = 11; i >= 0; i--) {
+            const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
+            running += this.net(Store.transactionsForMonth(d.getFullYear(), d.getMonth()));
+            labels.push(d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''));
+            values.push(Math.round(running * 100) / 100);
+        }
+        return { labels, values };
+    },
+
+    // O .chart-wrap é guardado na 1ª vez: depois que o canvas é trocado pelo estado vazio
+    // ele não existe mais no DOM e não dá para achá-lo a partir do canvas.
+    getWrap(canvasId) {
+        if (!this._wraps[canvasId]) {
+            const c = document.getElementById(canvasId);
+            if (c) this._wraps[canvasId] = c.closest('.chart-wrap');
+        }
+        return this._wraps[canvasId] || null;
+    },
+
+    showEmpty(canvasId, msg) {
+        const wrap = this.getWrap(canvasId);
+        if (!wrap) return;
+        if (ChartRegistry[canvasId]) {
+            ChartRegistry[canvasId].destroy();
+            delete ChartRegistry[canvasId];
+        }
+        wrap.innerHTML = emptyStateHtml(msg);
+    },
+
+    showCanvas(canvasId) {
+        const wrap = this.getWrap(canvasId);
+        if (wrap && !document.getElementById(canvasId)) {
+            wrap.innerHTML = `<canvas id="${canvasId}"></canvas>`;
+        }
+    },
+
+    // ---- Cards --------------------------------------------------------------
+    renderStats(allTx, opMonthTx) {
+        const globalBalance = this.net(allTx);
+        const income = opMonthTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+        const expense = opMonthTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
         const monthBalance = income - expense;
         const vault = Store.vaultBalance();
 
@@ -45,14 +104,14 @@ const Dashboard = {
         $('#statExpense').textContent = formatBRL(expense);
         $('#statVault').textContent = formatBRL(vault);
 
-        // Delta vs mês anterior
+        // Delta vs mês anterior (mesma base: só operacionais)
         const prevDate = new Date(Store.state.selectedYear, Store.state.selectedMonth - 1, 1);
-        const prevTx = Store.transactionsForMonth(prevDate.getFullYear(), prevDate.getMonth());
-        const prevBalance = prevTx.reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
-        const diff = monthBalance - prevBalance;
+        const prevTx = Store.operational(Store.transactionsForMonth(prevDate.getFullYear(), prevDate.getMonth()));
+        const diff = monthBalance - this.net(prevTx);
         const deltaEl = $('#statMonthDelta');
         if (prevTx.length === 0) {
             deltaEl.textContent = 'Sem dados do mês anterior';
+            deltaEl.style.color = '';
         } else {
             const arrow = diff >= 0 ? '↑' : '↓';
             deltaEl.textContent = `${arrow} ${formatBRL(Math.abs(diff))} vs. mês anterior`;
@@ -60,66 +119,41 @@ const Dashboard = {
         }
 
         // Sparkline do saldo global — últimos 12 meses acumulados
-        const points = [];
-        const base = new Date(Store.state.selectedYear, Store.state.selectedMonth, 1);
-        let running = 0;
-        const olderTx = allTx.filter(t => new Date(t.date) < new Date(base.getFullYear(), base.getMonth() - 11, 1));
-        running = olderTx.reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
-        for (let i = 11; i >= 0; i--) {
-            const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
-            const mtx = Store.transactionsForMonth(d.getFullYear(), d.getMonth());
-            running += mtx.reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
-            points.push(running);
-        }
-        drawSparkline('sparkGlobal', points, globalBalance >= 0 ? ChartTheme.mint : ChartTheme.coral);
+        drawSparkline('sparkGlobal', this.cashSeries(allTx).values, globalBalance >= 0 ? ChartTheme.mint : ChartTheme.coral);
     },
 
+    // ---- Gráficos -----------------------------------------------------------
     renderEvolutionChart(allTx) {
-        const base = new Date(Store.state.selectedYear, Store.state.selectedMonth, 1);
-        const labels = [], balances = [];
-        let running = allTx
-            .filter(t => new Date(t.date) < new Date(base.getFullYear(), base.getMonth() - 11, 1))
-            .reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
-
-        for (let i = 11; i >= 0; i--) {
-            const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
-            const mtx = Store.transactionsForMonth(d.getFullYear(), d.getMonth());
-            running += mtx.reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
-            labels.push(d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''));
-            balances.push(Math.round(running * 100) / 100);
-        }
-
+        const { labels, values } = this.cashSeries(allTx);
         buildLine('chartEvolution', labels, [{
             label: 'Saldo acumulado',
-            data: balances,
+            data: values,
             borderColor: ChartTheme.mint,
             backgroundColor: 'rgba(47,230,160,.12)',
             fill: true,
         }]);
     },
 
-    renderExpenseTypeChart(monthTx) {
-        const expenses = monthTx.filter(t => t.type === 'expense');
+    renderExpenseTypeChart(opMonthTx) {
+        const expenses = opMonthTx.filter(t => t.type === 'expense');
         const groups = { essential: 0, 'non-essential': 0, recurring: 0 };
         expenses.forEach(t => { groups[t.expenseType || 'essential'] += t.amount; });
 
-        const labels = Object.keys(groups).map(k => EXPENSE_TYPE_LABELS[k]);
-        const data = Object.values(groups);
-        const colors = Object.keys(groups).map(k => EXPENSE_TYPE_COLORS[k]);
-
-        const total = data.reduce((a, b) => a + b, 0);
-        const wrap = $('#chartExpenseType').closest('.chart-wrap');
+        const keys = Object.keys(groups);
+        const labels = keys.map(k => EXPENSE_TYPE_LABELS[k]);
+        const data = keys.map(k => groups[k]);
+        const colors = keys.map(k => EXPENSE_TYPE_COLORS[k]);
         const legend = $('#legendExpenseType');
 
-        if (total === 0) {
-            wrap.innerHTML = emptyStateHtml('Nenhuma despesa neste mês.');
+        if (data.reduce((a, b) => a + b, 0) === 0) {
+            this.showEmpty('chartExpenseType', 'Nenhuma despesa neste mês.');
             legend.innerHTML = '';
             return;
         }
-        if (!$('#chartExpenseType')) { wrap.innerHTML = '<canvas id="chartExpenseType"></canvas>'; }
+        this.showCanvas('chartExpenseType');
         buildDoughnut('chartExpenseType', labels, data, colors);
 
-        legend.innerHTML = Object.keys(groups).map((k, i) => `
+        legend.innerHTML = keys.map((k, i) => `
       <div class="legend-row">
         <span class="lk"><span class="dot" style="background:${colors[i]}"></span>${labels[i]}</span>
         <span class="lv">${formatBRL(groups[k])}</span>
@@ -127,14 +161,13 @@ const Dashboard = {
     `).join('');
     },
 
-    renderCategoryChart(monthTx) {
-        const expenses = monthTx.filter(t => t.type === 'expense');
-        const wrap = $('#chartCategory').closest('.chart-wrap');
+    renderCategoryChart(opMonthTx) {
+        const expenses = opMonthTx.filter(t => t.type === 'expense');
         if (expenses.length === 0) {
-            wrap.innerHTML = emptyStateHtml('Nenhuma despesa por categoria neste mês.');
+            this.showEmpty('chartCategory', 'Nenhuma despesa por categoria neste mês.');
             return;
         }
-        if (!$('#chartCategory')) { wrap.innerHTML = '<canvas id="chartCategory"></canvas>'; }
+        this.showCanvas('chartCategory');
 
         const byCat = {};
         expenses.forEach(t => { byCat[t.category] = (byCat[t.category] || 0) + t.amount; });
@@ -146,15 +179,16 @@ const Dashboard = {
         buildDoughnut('chartCategory', labels, data, colors);
     },
 
-    renderYearCompareChart(allTx, currentYear) {
+    renderYearCompareChart(currentYear) {
         const years = [currentYear - 1, currentYear];
         $('#yearCompareTag').textContent = `${years[0]} vs ${years[1]}`;
         const months = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''));
 
         const datasets = years.map((yr, idx) => {
+            const yearTx = Store.operational(Store.transactionsForYear(yr));
             const data = Array.from({ length: 12 }, (_, m) => {
-                const tx = Store.transactionsForYear(yr).filter(t => Number(t.date.slice(5, 7)) - 1 === m);
-                return Math.round(tx.reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0) * 100) / 100;
+                const tx = yearTx.filter(t => Number(t.date.slice(5, 7)) - 1 === m);
+                return Math.round(this.net(tx) * 100) / 100;
             });
             return {
                 label: String(yr),

@@ -17,8 +17,9 @@ function formatDateBR(isoDate) {
 }
 
 function todayISO() {
+    // Data LOCAL (toISOString usa UTC e, no Brasil, devolve o dia seguinte após as 21h)
     const d = new Date();
-    return d.toISOString().slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function monthKey(year, month) {
@@ -45,7 +46,8 @@ function escapeHtml(str) {
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 function uid() {

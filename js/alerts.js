@@ -76,7 +76,7 @@ const Alerts = {
 
     spentByCategory() {
         const y = Store.state.selectedYear, m = Store.state.selectedMonth;
-        const monthTx = Store.transactionsForMonth(y, m).filter(t => t.type === 'expense');
+        const monthTx = Store.transactionsForMonth(y, m).filter(t => t.type === 'expense' && !t.source);
         const map = {};
         monthTx.forEach(t => { map[t.category] = (map[t.category] || 0) + t.amount; });
         return map;
@@ -112,9 +112,9 @@ const Alerts = {
             const usedAmount = spent[b.category] || 0;
             const pct = (usedAmount / b.limit) * 100;
             if (pct >= 100) {
-                alerts.push({ level: 'danger', title: `Limite estourado: ${b.category}`, text: `${formatBRL(usedAmount)} de ${formatBRL(b.limit)} (${Math.round(pct)}%)` });
+                alerts.push({ level: 'danger', title: `Limite estourado: ${escapeHtml(b.category)}`, text: `${formatBRL(usedAmount)} de ${formatBRL(b.limit)} (${Math.round(pct)}%)` });
             } else if (pct >= 80) {
-                alerts.push({ level: 'warn', title: `Perto do limite: ${b.category}`, text: `${formatBRL(usedAmount)} de ${formatBRL(b.limit)} (${Math.round(pct)}%)` });
+                alerts.push({ level: 'warn', title: `Perto do limite: ${escapeHtml(b.category)}`, text: `${formatBRL(usedAmount)} de ${formatBRL(b.limit)} (${Math.round(pct)}%)` });
             }
         });
 

@@ -152,7 +152,7 @@ const Goals = {
         const goals = Store.state.goals;
         const cardsHtml = goals.map(g => {
             const pct = Math.min(100, Math.round((g.currentAmount / g.targetAmount) * 100));
-            const late = new Date(g.deadline) < new Date() && pct < 100;
+            const late = g.deadline < todayISO() && pct < 100;
             return `
       <div class="goal-card">
         <div class="gh" data-goal-edit="${g.id}" style="cursor:pointer;">
