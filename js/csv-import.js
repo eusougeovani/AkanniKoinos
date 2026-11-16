@@ -210,7 +210,7 @@ const CsvImport = {
         <td>${r.date ? formatDateBR(r.date) : '<span style="color:var(--coral)">inválida</span>'}</td>
         <td>${escapeHtml(r.description) || '<span style="color:var(--coral)">vazia</span>'}${r.dup ? ' <span style="color:var(--amber)">· já existe</span>' : ''}</td>
         <td>${escapeHtml(r.category)}</td>
-        <td>${r.account ? escapeHtml(r.account) : '—'}</td>
+        <td>${r.account ? escapeHtml(r.account) + (Store.accountIdByName(r.account) ? '' : ' <span style="color:var(--amber)">· nova</span>') : '—'}</td>
         <td>${r.type === 'income' ? 'Receita' : 'Despesa'}</td>
         <td style="text-align:right" class="num">${formatBRL(r.amount)}</td>
       </tr>
@@ -235,8 +235,16 @@ const CsvImport = {
         const btn = $('#confirmImportBtn');
         setButtonLoading(btn, true, 'Importando…');
         try {
+            // Contas citadas no CSV: usa as existentes (por nome) e cria as que ainda não existem
+            const names = importable.map(r => r.account).filter(Boolean);
+            const newKeys = new Set(names.filter(n => !Store.accountIdByName(n)).map(n => Store.accountKey(n)));
+            const idMap = await Store.ensureAccounts(names);
+            importable.forEach(r => {
+                r.accountId = r.account ? (idMap[Store.accountKey(r.account)] || null) : null;
+                r.account = null;
+            });
             await Store.bulkImportTransactions(importable);
-            toast(`${importable.length} transações importadas.`);
+            toast(`${importable.length} transações importadas` + (newKeys.size ? ` · ${newKeys.size} conta${newKeys.size === 1 ? '' : 's'} nova${newKeys.size === 1 ? '' : 's'} criada${newKeys.size === 1 ? '' : 's'}.` : '.'));
             this.reset();
         } catch (err) {
             console.error(err);

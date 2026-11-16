@@ -15,6 +15,7 @@ async function ensureUserDocument(user, extra = {}) {
             currency: 'BRL',
             categories: DEFAULT_CATEGORIES,
             vaultBalance: 0,
+            accountsMigrated: true, // usuário novo já nasce no modelo de contas
             createdAt: firebase.firestore.FieldValue.serverTimestamp(),
         });
     }

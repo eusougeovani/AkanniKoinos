@@ -3,7 +3,7 @@
    ========================================================================== */
 
 const PAGE_TITLES = {
-    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia', vault: 'Cofre',
+    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia', vault: 'Cofre', accounts: 'Contas',
     alerts: 'Alertas de gastos', reports: 'Relatórios', import: 'Importar CSV', settings: 'Configurações',
 };
 
@@ -24,6 +24,7 @@ const App = {
         Transactions.init();
         Goals.init();
         Vault.init();
+        Accounts.init();
         Alerts.init();
         Reports.init();
         CsvImport.init();
@@ -43,6 +44,7 @@ const App = {
         Transactions.render();
         Goals.render();
         Vault.render();
+        Accounts.render();
         Alerts.render();
         this.renderSettings(state);
     },
@@ -183,23 +185,18 @@ const App = {
         if (document.activeElement !== $('#settingsCategories')) {
             $('#settingsCategories').value = (state.profile.categories || []).join(', ');
         }
-        if (document.activeElement !== $('#settingsAccounts')) {
-            $('#settingsAccounts').value = (state.profile.accounts || []).join(', ');
-        }
 
         if (!this._settingsBound) {
             this._settingsBound = true;
             $('#saveSettingsBtn').addEventListener('click', async () => {
                 const name = $('#settingsName').value.trim();
                 const categories = $('#settingsCategories').value.split(',').map(c => c.trim()).filter(Boolean);
-                const accounts = $('#settingsAccounts').value.split(',').map(a => a.trim()).filter(Boolean);
                 const btn = $('#saveSettingsBtn');
                 setButtonLoading(btn, true, 'Salvando…');
                 try {
                     await Store.updateProfile({
                         name,
                         categories: categories.length ? categories : DEFAULT_CATEGORIES,
-                        accounts: accounts.length ? accounts : DEFAULT_ACCOUNTS,
                     });
                     toast('Configurações salvas.');
                 } catch (err) {

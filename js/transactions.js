@@ -69,17 +69,18 @@ const Transactions = {
         if (budgetSel && currentBudget && cats.includes(currentBudget)) budgetSel.value = currentBudget;
     },
 
-    populateAccountSelects() {
-        const accs = Store.state.profile.accounts || DEFAULT_ACCOUNTS;
+    populateAccountSelects(selectedId = null) {
         const filterSel = $('#txAccountFilter');
         const modalSel = $('#txAccount');
         const currentFilter = filterSel.value;
-        const currentModal = modalSel.value;
+        // render() chama isto a cada snapshot: preserva o que o usuário já escolheu no modal aberto
+        const currentModal = selectedId !== null ? selectedId : modalSel.value;
 
-        filterSel.innerHTML = '<option value="">Conta</option>' + accs.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+        filterSel.innerHTML = '<option value="">Conta</option><option value="__none">Sem conta</option>'
+            + Store.accountOptionsHtml('', null, true);
         filterSel.value = currentFilter;
-        modalSel.innerHTML = '<option value="">Sem conta específica</option>' + accs.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
-        if (currentModal && accs.includes(currentModal)) modalSel.value = currentModal;
+        modalSel.innerHTML = Store.accountOptionsHtml(currentModal, 'Sem conta específica');
+        modalSel.value = currentModal;
     },
 
     // Transação vinculada a meta/cofre: modal só para consulta/exclusão (a exclusão desfaz o efeito no saldo)
@@ -87,9 +88,11 @@ const Transactions = {
         $('#txSaveBtn').classList.toggle('hidden-block', linked);
         $$('#txModalOverlay input, #txModalOverlay select').forEach(el => { el.disabled = linked; });
         if (linked && tx) {
-            $('#txModalTitle').textContent = tx.source.type === 'vault'
-                ? 'Vinculada ao Cofre — edite pelo Cofre'
-                : 'Vinculada a uma Meta — só exclusão';
+            $('#txModalTitle').textContent = {
+                vault: 'Vinculada ao Cofre — edite pelo Cofre',
+                goal: 'Vinculada a uma Meta — só exclusão',
+                transfer: 'Transferência — só exclusão (remove os 2 lados)',
+            }[tx.source.type] || 'Transação vinculada — só exclusão';
         }
     },
 
@@ -106,7 +109,8 @@ const Transactions = {
         this.editingId = id;
         this.setLinkedMode(false);
         this.populateCategorySelects();
-        this.populateAccountSelects();
+        const editingTx = id ? Store.state.transactions.find(t => t.id === id) : null;
+        this.populateAccountSelects(editingTx ? (Store.accountIdOf(editingTx) || '') : '');
         $('#txId').value = id || '';
         $('#txDeleteBtn').classList.toggle('hidden-block', !id);
 
@@ -119,7 +123,7 @@ const Transactions = {
             $('#txAmount').value = tx.amount || '';
             $('#txDate').value = tx.date || todayISO();
             $('#txCategory').value = tx.category || '';
-            $('#txAccount').value = tx.account || '';
+            $('#txAccount').value = Store.accountIdOf(tx) || '';
             $('#txExpenseType').value = tx.expenseType || 'essential';
             $('#txStatus').value = tx.status || 'paid';
             $$('.method-opt').forEach(b => b.classList.toggle('active', b.dataset.method === tx.paymentMethod));
@@ -157,14 +161,15 @@ const Transactions = {
         const amount = parseFloat($('#txAmount').value);
         const date = $('#txDate').value;
         const category = $('#txCategory').value;
-        const account = $('#txAccount').value || null;
+        const accountId = $('#txAccount').value || null;
 
         if (!description || !amount || amount <= 0 || !date || !category) {
             toast('Preencha descrição, valor, data e categoria.', 'error');
             return;
         }
 
-        const payload = { type, description, amount, date, category, account };
+        // accountId é a ligação oficial; `account` (nome em texto) fica nulo para não divergir após renomear contas
+        const payload = { type, description, amount, date, category, accountId, account: null };
 
         if (type === 'expense') {
             payload.expenseType = $('#txExpenseType').value;
@@ -203,9 +208,12 @@ const Transactions = {
     async remove() {
         if (!this.editingId) return;
         const target = Store.state.transactions.find(t => t.id === this.editingId);
-        const msg = target && target.source
-            ? 'Excluir esta transação? O saldo da meta/cofre vinculado será ajustado.'
-            : 'Excluir esta transação?';
+        let msg = 'Excluir esta transação?';
+        if (target && target.source) {
+            msg = target.source.type === 'transfer'
+                ? 'Excluir esta transferência? Os dois lançamentos (saída e entrada) serão removidos.'
+                : 'Excluir esta transação? O saldo da meta/cofre vinculado será ajustado.';
+        }
         if (!confirm(msg)) return;
         try {
             await Store.deleteTransaction(this.editingId);
@@ -225,7 +233,10 @@ const Transactions = {
             if (category && t.category !== category) return false;
             if (method && t.paymentMethod !== method) return false;
             if (status && t.status !== status) return false;
-            if (account && t.account !== account) return false;
+            if (account) {
+                const accId = Store.accountIdOf(t);
+                if (account === '__none' ? accId : accId !== account) return false;
+            }
             if (search) {
                 const hay = `${t.description} ${t.category}`.toLowerCase();
                 if (!hay.includes(search)) return false;
@@ -247,7 +258,8 @@ const Transactions = {
                 const installTag = t.installments && t.installments.total > 1
                     ? ` · ${t.installments.current}/${t.installments.total}`
                     : '';
-                const sourceTag = t.source ? ` · <span style="color:var(--mint)">${t.source.type === 'vault' ? 'Cofre' : 'Meta'} vinculado</span>` : '';
+                const sourceLabel = { vault: 'Cofre vinculado', goal: 'Meta vinculada', transfer: 'Transferência' };
+                const sourceTag = t.source ? ` · <span style="color:var(--mint)">${sourceLabel[t.source.type] || 'Vinculada'}</span>` : '';
                 return `
         <tr>
           <td>
@@ -260,7 +272,7 @@ const Transactions = {
             </div>
           </td>
           <td>${escapeHtml(t.category)}</td>
-          <td>${t.account ? escapeHtml(t.account) : '—'}</td>
+          <td>${Store.accountName(t) ? escapeHtml(Store.accountName(t)) : '—'}</td>
           <td>${t.paymentMethod ? escapeHtml(t.paymentMethod) : '—'}</td>
           <td>${formatDateBR(t.date)}</td>
           <td>${t.type === 'expense' ? `<span class="pill ${t.status}">${t.status === 'paid' ? 'Pago' : 'Pendente'}</span>` : '<span class="pill paid">Recebido</span>'}</td>

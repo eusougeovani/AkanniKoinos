@@ -112,6 +112,7 @@ const Goals = {
         const goal = Store.state.goals.find(g => g.id === goalId);
         $('#goalContribTitle').textContent = goal ? `Movimentar — ${goal.name}` : 'Movimentar meta';
         this.setContribType(type);
+        $('#goalContribAccount').innerHTML = Store.accountOptionsHtml('', 'Sem conta específica');
         $('#goalContribAmount').value = '';
         $('#goalContribDate').value = todayISO();
         $('#goalContribNote').value = '';
@@ -136,7 +137,10 @@ const Goals = {
         const btn = $('#goalContribSaveBtn');
         setButtonLoading(btn, true, 'Salvando…');
         try {
-            await Store.contributeToGoal(this.contribGoalId, { type: this.contribType, amount, date, note });
+            await Store.contributeToGoal(this.contribGoalId, {
+                type: this.contribType, amount, date, note,
+                accountId: $('#goalContribAccount').value || null,
+            });
             toast(this.contribType === 'deposit' ? 'Aporte registrado.' : 'Resgate registrado.');
             this.closeContribModal();
         } catch (err) {

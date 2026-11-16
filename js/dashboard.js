@@ -48,7 +48,8 @@ const Dashboard = {
         const start = new Date(base.getFullYear(), base.getMonth() - 11, 1);
         const startKey = `${monthKey(start.getFullYear(), start.getMonth())}-01`;
 
-        let running = this.net(allTx.filter(t => t.date && t.date < startKey));
+        // saldo inicial das contas conta desde o começo; depois entram os lançamentos mês a mês
+        let running = Store.initialTotal() + this.net(allTx.filter(t => t.date && t.date < startKey));
         const labels = [], values = [];
         for (let i = 11; i >= 0; i--) {
             const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
@@ -88,7 +89,7 @@ const Dashboard = {
 
     // ---- Cards --------------------------------------------------------------
     renderStats(allTx, opMonthTx) {
-        const globalBalance = this.net(allTx);
+        const globalBalance = Store.initialTotal() + this.net(allTx);
         const income = opMonthTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
         const expense = opMonthTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
         const monthBalance = income - expense;
@@ -203,17 +204,21 @@ const Dashboard = {
     },
 
     renderAccountBalances() {
-        const map = Store.balanceByAccount();
-        const entries = Object.entries(map).sort((a, b) => b[1] - a[1]);
-        const list = $('#accountBalanceList');
+        const { list, unassigned } = Store.accountBalances();
+        const entries = list
+            .filter(x => !x.account.archived || x.balance !== 0)
+            .map(x => [x.account.name, x.balance]);
+        if (unassigned !== 0) entries.push(['Sem conta vinculada', unassigned]);
+        entries.sort((a, b) => b[1] - a[1]);
+        const el = $('#accountBalanceList');
 
         if (entries.length === 0) {
-            list.innerHTML = emptyStateHtml('Nenhuma transação com conta/instituição informada ainda.');
+            el.innerHTML = emptyStateHtml('Cadastre suas contas na aba Contas para ver o saldo de cada uma.');
             return;
         }
 
         const maxAbs = Math.max(...entries.map(([, v]) => Math.abs(v)), 1);
-        list.innerHTML = entries.map(([acc, val]) => {
+        el.innerHTML = entries.map(([acc, val]) => {
             const pct = Math.max(4, Math.round((Math.abs(val) / maxAbs) * 100));
             const cls = val >= 0 ? 'ok' : 'over';
             return `

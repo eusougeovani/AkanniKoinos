@@ -121,12 +121,15 @@ const Vault = {
             $('#vaultAmount').value = mv.amount;
             $('#vaultDate').value = mv.date;
             $('#vaultNote').value = mv.note || '';
+            $('#vaultAccount').innerHTML = Store.accountOptionsHtml(mv.accountId || '', 'Sem conta específica');
+            $('#vaultAccount').value = mv.accountId || '';
         } else {
             $('#vaultModalTitle').textContent = 'Nova movimentação do Cofre';
             this.setType('deposit');
             $('#vaultAmount').value = '';
             $('#vaultDate').value = todayISO();
             $('#vaultNote').value = '';
+            $('#vaultAccount').innerHTML = Store.accountOptionsHtml('', 'Sem conta específica');
         }
         $('#vaultModalOverlay').classList.add('show');
     },
@@ -146,7 +149,7 @@ const Vault = {
             return;
         }
 
-        const payload = { type: this.currentType, amount, date, note };
+        const payload = { type: this.currentType, amount, date, note, accountId: $('#vaultAccount').value || null };
         const btn = $('#vaultSaveBtn');
         setButtonLoading(btn, true, 'Salvando…');
         try {

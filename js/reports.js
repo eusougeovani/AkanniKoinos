@@ -39,7 +39,7 @@ const Reports = {
         const op = Store.operational(tx);
         const income = op.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
         const expense = op.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-        const saved = tx.filter(t => t.source).reduce((s, t) => s + (t.type === 'expense' ? t.amount : -t.amount), 0);
+        const saved = tx.filter(t => t.source && t.source.type !== 'transfer').reduce((s, t) => s + (t.type === 'expense' ? t.amount : -t.amount), 0);
 
         doc.setFontSize(10);
         doc.text(`Entradas: ${formatBRL(income)}`, 14, 44);
@@ -54,7 +54,7 @@ const Reports = {
                 formatDateBR(t.date),
                 t.description,
                 t.category,
-                t.account || '—',
+                Store.accountName(t) || '—',
                 t.paymentMethod || '—',
                 t.type === 'expense' ? (t.status === 'paid' ? 'Pago' : 'Pendente') : 'Recebido',
                 `${t.type === 'income' ? '+' : '-'} ${formatBRL(t.amount)}`,
@@ -112,7 +112,7 @@ const Reports = {
 
         const byAccount = {};
         tx.forEach(t => {
-            const acc = t.account || 'Sem conta';
+            const acc = Store.accountName(t) || 'Sem conta';
             byAccount[acc] = (byAccount[acc] || 0) + (t.type === 'income' ? t.amount : -t.amount);
         });
         const accRows = Object.entries(byAccount).sort((a, b) => b[1] - a[1]).map(([a, v]) => [a, formatBRL(v)]);
