@@ -13,7 +13,7 @@
    - Ao publicar mudanças, incremente CACHE_NAME para limpar o cache antigo.
    ========================================================================== */
 
-const CACHE_NAME = 'akanni-koinos-v3';
+const CACHE_NAME = 'akanni-koinos-v4';
 
 // URLs finais (já sem redirect): com cleanUrls a página do app é /app, não /app.html
 const APP_SHELL = [
@@ -30,6 +30,7 @@ const APP_SHELL = [
     '/js/transactions.js',
     '/js/goals.js',
     '/js/vault.js',
+    '/js/accounts.js',
     '/js/alerts.js',
     '/js/reports.js',
     '/js/csv-import.js',

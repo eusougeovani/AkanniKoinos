@@ -68,6 +68,13 @@
                     </svg>
                     <span class="label">Transações</span>
                 </a>
+                <a href="#" class="nav-item" data-view="accounts">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <path d="M3 21h18M5 21V10M9 21V10M15 21V10M19 21V10M2 10l10-7 10 7" />
+                    </svg>
+                    <span class="label">Contas</span>
+                </a>
                 <a href="#" class="nav-item" data-view="goals">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="9" />
@@ -290,6 +297,28 @@
                         </div>
                         <div id="accountBalanceList"></div>
                     </div>
+                </section>
+
+                <!-- ============ ACCOUNTS ============ -->
+                <section class="view" id="view-accounts">
+                    <div class="page-head">
+                        <div>
+                            <h2>Contas</h2>
+                            <p class="desc">Saldo de cada banco, carteira e investimento — e transferências entre eles.</p>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button class="btn btn-ghost" id="newTransferBtn" style="width:auto; padding:11px 18px;">⇄
+                                Transferir</button>
+                            <button class="btn btn-primary" id="newAccountBtn" style="width:auto; padding:11px 18px;">+
+                                Nova conta</button>
+                        </div>
+                    </div>
+                    <div class="stat-card" style="margin-bottom:16px; max-width:360px;">
+                        <div class="label">Total em contas</div>
+                        <div class="value num" id="accountsTotal">R$ 0,00</div>
+                        <div class="delta" id="accountsTotalHint"></div>
+                    </div>
+                    <div class="goal-grid" id="accountGrid"></div>
                 </section>
 
                 <!-- ============ TRANSACTIONS ============ -->
@@ -585,11 +614,8 @@
                             <label>Categorias personalizadas (separadas por vírgula)</label>
                             <textarea id="settingsCategories" rows="3"></textarea>
                         </div>
-                        <div class="form-group">
-                            <label>Contas / instituições financeiras (separadas por vírgula)</label>
-                            <textarea id="settingsAccounts" rows="2"
-                                placeholder="Ex: Carteira, PicPay, Caixa, Mercado Pago, Banese"></textarea>
-                        </div>
+                        <p class="desc" style="margin:0 0 16px;">Contas e instituições agora são gerenciadas na aba
+                            <strong>Contas</strong>.</p>
                         <button class="btn btn-primary" id="saveSettingsBtn"
                             style="width:auto;padding:11px 18px;">Salvar</button>
                         <button class="btn btn-ghost" id="logoutBtn"
@@ -822,6 +848,10 @@
                     </div>
                 </div>
                 <div class="form-group">
+                    <label>Conta (opcional)</label>
+                    <select id="goalContribAccount"></select>
+                </div>
+                <div class="form-group">
                     <label>Observação (opcional)</label>
                     <input type="text" id="goalContribNote" placeholder="Ex: Aporte do mês, resgate para emergência…">
                 </div>
@@ -887,6 +917,10 @@
                     </div>
                 </div>
                 <div class="form-group">
+                    <label>Conta (opcional)</label>
+                    <select id="vaultAccount"></select>
+                </div>
+                <div class="form-group">
                     <label>Observação (opcional)</label>
                     <input type="text" id="vaultNote" placeholder="Ex: Reserva de emergência, 13º salário…">
                 </div>
@@ -895,6 +929,97 @@
                 <button class="btn btn-ghost" id="vaultCancelBtn">Cancelar</button>
                 <button class="btn btn-danger hidden-block" id="vaultDeleteBtn">Excluir</button>
                 <button class="btn btn-primary" id="vaultSaveBtn">Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ ACCOUNT MODAL ============ -->
+    <div class="modal-overlay" id="accModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3 id="accModalTitle">Nova conta</h3>
+                <button class="modal-close" id="accModalClose">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Nome da conta / instituição</label>
+                    <input type="text" id="accName" list="accNameSuggestions" maxlength="60"
+                        placeholder="Ex: Nubank, Carteira, Banese…">
+                    <datalist id="accNameSuggestions"></datalist>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Tipo</label>
+                        <select id="accType">
+                            <option value="checking">Conta corrente</option>
+                            <option value="savings">Poupança</option>
+                            <option value="wallet">Carteira / dinheiro</option>
+                            <option value="investment">Investimentos</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Saldo inicial (R$)</label>
+                        <input type="number" id="accInitial" step="0.01" placeholder="0,00">
+                    </div>
+                </div>
+                <p class="desc" style="margin:0; font-size:12px;">O saldo inicial é quanto havia na conta antes dos
+                    lançamentos que você registra aqui. Pode ser negativo (ex.: cheque especial).</p>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="accCancelBtn">Cancelar</button>
+                <button class="btn btn-ghost hidden-block" id="accArchiveBtn">Arquivar</button>
+                <button class="btn btn-danger hidden-block" id="accDeleteBtn">Excluir</button>
+                <button class="btn btn-primary" id="accSaveBtn">Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ TRANSFER MODAL ============ -->
+    <div class="modal-overlay" id="transferModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3>Transferir entre contas</h3>
+                <button class="modal-close" id="transferModalClose">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>De</label>
+                        <select id="transferFrom"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Para</label>
+                        <select id="transferTo"></select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Valor (R$)</label>
+                        <input type="number" id="transferAmount" step="0.01" min="0" data-money placeholder="0,00">
+                    </div>
+                    <div class="form-group">
+                        <label>Data</label>
+                        <input type="date" id="transferDate">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Observação (opcional)</label>
+                    <input type="text" id="transferNote" placeholder="Ex: Reserva do mês, pagamento da fatura…">
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="transferCancelBtn">Cancelar</button>
+                <button class="btn btn-primary" id="transferSaveBtn">Transferir</button>
             </div>
         </div>
     </div>
@@ -951,6 +1076,7 @@
     <script src="js/transactions.js"></script>
     <script src="js/goals.js"></script>
     <script src="js/vault.js"></script>
+    <script src="js/accounts.js"></script>
     <script src="js/alerts.js"></script>
     <script src="js/reports.js"></script>
     <script src="js/csv-import.js"></script>
