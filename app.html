@@ -83,6 +83,13 @@
                     </svg>
                     <span class="label">Cartões</span>
                 </a>
+                <a href="#" class="nav-item" data-view="recurring">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" />
+                    </svg>
+                    <span class="label">Recorrentes</span>
+                </a>
                 <a href="#" class="nav-item" data-view="goals">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="9" />
@@ -222,6 +229,7 @@
                                         <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
                                     </svg></span></div>
                             <div class="value num" id="statGlobalBalance">R$ 0,00</div>
+                            <div class="delta" id="statGlobalForecast"></div>
                             <svg class="sparkline" id="sparkGlobal" viewBox="0 0 200 40"
                                 preserveAspectRatio="none"></svg>
                         </div>
@@ -412,6 +420,94 @@
                         </div>
 
                         <div id="invPayments" style="margin-top:16px;"></div>
+                    </div>
+                </section>
+
+                <!-- ============ RECURRING ============ -->
+                <section class="view" id="view-recurring">
+                    <div class="page-head">
+                        <div>
+                            <h2>Recorrentes e previsão</h2>
+                            <p class="desc">Salário, aluguel, assinaturas… lançados sozinhos todo mês — e quanto vai sobrar
+                                até o fim do mês.</p>
+                        </div>
+                        <button class="btn btn-primary" id="newRecBtn" style="width:auto; padding:11px 18px;">+ Nova
+                            recorrência</button>
+                    </div>
+
+                    <div class="stat-grid cols-3">
+                        <div class="stat-card">
+                            <div class="label">Receitas recorrentes / mês</div>
+                            <div class="value num positive" id="recIncomeTotal">R$ 0,00</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="label">Despesas recorrentes / mês</div>
+                            <div class="value num negative" id="recExpenseTotal">R$ 0,00</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="label">Sobra recorrente / mês</div>
+                            <div class="value num" id="recNetTotal">R$ 0,00</div>
+                        </div>
+                    </div>
+
+                    <div class="card" style="margin-bottom:22px; max-width:520px;">
+                        <div class="card-head">
+                            <h3>Previsão do saldo</h3>
+                            <span class="tag" id="fcMonthTag"></span>
+                        </div>
+                        <div class="fc-row"><span>Saldo realizado hoje</span><strong class="num" id="fcRealized">R$ 0,00</strong></div>
+                        <div class="fc-row"><span>A receber</span><strong class="num fc-pos" id="fcReceive">+ R$ 0,00</strong></div>
+                        <div class="fc-row"><span>A pagar</span><strong class="num fc-neg" id="fcPay">− R$ 0,00</strong></div>
+                        <div class="fc-row"><span>Faturas de cartão a vencer</span><strong class="num fc-neg" id="fcInvoices">− R$ 0,00</strong></div>
+                        <div class="fc-row fc-total"><span>Saldo previsto</span><strong class="num" id="fcProjected">R$ 0,00</strong></div>
+                    </div>
+
+                    <div class="page-head" style="margin-bottom:10px;">
+                        <div>
+                            <h3 style="font-size:16px;">A pagar e a receber</h3>
+                            <p class="desc">Lançamentos pendentes até o fim do mês. Use ✓ quando pagar ou receber — aí o
+                                saldo das contas é atualizado.</p>
+                        </div>
+                        <button class="btn btn-ghost" id="recSettleBtn" style="width:auto; padding:9px 14px;">Dar baixa em
+                            tudo até hoje</button>
+                    </div>
+                    <div class="table-wrap" style="margin-bottom:26px;">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Data</th>
+                                    <th>Descrição</th>
+                                    <th>Situação</th>
+                                    <th>Conta</th>
+                                    <th style="text-align:right">Valor</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="recPendingBody"></tbody>
+                        </table>
+                        <div class="pagination"><span id="recPendingCount">0 itens</span><span></span></div>
+                    </div>
+
+                    <div class="page-head" style="margin-bottom:10px;">
+                        <div>
+                            <h3 style="font-size:16px;">Suas recorrências</h3>
+                        </div>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Descrição</th>
+                                    <th>Tipo</th>
+                                    <th>Quando</th>
+                                    <th>Conta / cartão</th>
+                                    <th style="text-align:right">Valor</th>
+                                    <th>Status</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="recTableBody"></tbody>
+                        </table>
                     </div>
                 </section>
 
@@ -1032,6 +1128,96 @@
         </div>
     </div>
 
+    <!-- ============ RECURRING MODAL ============ -->
+    <div class="modal-overlay" id="recModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3 id="recModalTitle">Nova recorrência</h3>
+                <button class="modal-close" id="recModalClose">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Tipo</label>
+                        <select id="recType">
+                            <option value="expense">Despesa</option>
+                            <option value="income">Receita</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Valor (R$)</label>
+                        <input type="number" id="recAmount" step="0.01" min="0" placeholder="0,00">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Descrição</label>
+                    <input type="text" id="recDesc" maxlength="80" placeholder="Ex: Salário, Aluguel, Netflix…">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Todo dia</label>
+                        <input type="number" id="recDay" min="1" max="31" step="1" placeholder="Ex: 5">
+                    </div>
+                    <div class="form-group">
+                        <label>Categoria</label>
+                        <select id="recCategory"></select>
+                    </div>
+                </div>
+                <div class="form-group" id="recAccountGroup">
+                    <label>Conta</label>
+                    <select id="recAccount"></select>
+                </div>
+                <div class="form-group" id="recCardGroup">
+                    <label>Cartão de crédito (opcional)</label>
+                    <select id="recCard"></select>
+                </div>
+                <div class="form-row">
+                    <div class="form-group" id="recMethodGroup">
+                        <label>Forma de pagamento</label>
+                        <select id="recMethod">
+                            <option value="Débito">Débito automático</option>
+                            <option value="PIX">PIX</option>
+                            <option value="Boleto">Boleto</option>
+                            <option value="Dinheiro">Dinheiro</option>
+                        </select>
+                    </div>
+                    <div class="form-group" id="recExpenseTypeGroup">
+                        <label>Tipo de gasto</label>
+                        <select id="recExpenseType">
+                            <option value="recurring">Recorrente</option>
+                            <option value="essential">Essencial</option>
+                            <option value="non-essential">Não essencial</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Começa em</label>
+                        <input type="month" id="recStart">
+                    </div>
+                    <div class="form-group">
+                        <label>Termina em (opcional)</label>
+                        <input type="month" id="recEnd">
+                    </div>
+                </div>
+                <p class="desc" style="margin:0; font-size:12px;">Os meses a partir do atual nascem como pendentes (a pagar /
+                    a receber) e só entram no saldo quando você dá baixa. Meses anteriores ao atual entram como já
+                    realizados. No cartão, só a partir do mês atual.</p>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="recCancelBtn">Cancelar</button>
+                <button class="btn btn-ghost hidden-block" id="recToggleBtn">Pausar</button>
+                <button class="btn btn-danger hidden-block" id="recDeleteBtn">Excluir</button>
+                <button class="btn btn-primary" id="recSaveBtn">Salvar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- ============ CARD MODAL ============ -->
     <div class="modal-overlay" id="cardModalOverlay">
         <div class="modal">
@@ -1262,6 +1448,7 @@
     <script src="js/vault.js"></script>
     <script src="js/accounts.js"></script>
     <script src="js/cards.js"></script>
+    <script src="js/recurring.js"></script>
     <script src="js/alerts.js"></script>
     <script src="js/reports.js"></script>
     <script src="js/csv-import.js"></script>

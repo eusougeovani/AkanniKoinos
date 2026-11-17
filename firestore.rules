@@ -22,6 +22,12 @@ service cloud.firestore {
         allow create, update: if isOwner(userId) && isValidAccount();
       }
 
+      // Recorrências (salário, aluguel, assinaturas…) — geram lançamentos mês a mês
+      match /recurring/{recId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidRecurring();
+      }
+
       // Cartões de crédito (fechamento, vencimento, limite)
       match /cards/{cardId} {
         allow read, delete: if isOwner(userId);
@@ -84,6 +90,16 @@ service cloud.firestore {
       return d.name is string && d.name.size() > 0 && d.name.size() <= 60
         && d.type in ['checking', 'savings', 'wallet', 'investment']
         && d.initialBalance is number;
+    }
+
+    function isValidRecurring() {
+      let d = request.resource.data;
+      return d.type in ['income', 'expense']
+        && d.description is string && d.description.size() > 0
+        && d.amount is number && d.amount > 0
+        && d.dayOfMonth is int && d.dayOfMonth >= 1 && d.dayOfMonth <= 31
+        && d.startMonth is string
+        && d.category is string;
     }
 
     function isValidCard() {
