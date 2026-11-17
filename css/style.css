@@ -2016,3 +2016,33 @@ tbody tr:last-child td {
 .goal-card.archived {
     opacity: .6;
 }
+
+/* ==========================================================================
+   CARTÕES / FATURAS
+   ========================================================================== */
+.inv-nav {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+}
+
+.inv-nav h3 {
+    font-size: 17px;
+    font-weight: 600;
+    min-width: 170px;
+    text-align: center;
+}
+
+.inv-payment {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    margin-top: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
