@@ -2046,3 +2046,53 @@ tbody tr:last-child td {
     font-size: 13px;
     color: var(--text-secondary);
 }
+
+/* ==========================================================================
+   RECORRENTES / PREVISÃO
+   ========================================================================== */
+.stat-grid.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+@media (max-width: 900px) {
+    .stat-grid.cols-3 {
+        grid-template-columns: 1fr;
+    }
+}
+
+.fc-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 14px;
+    color: var(--text-secondary);
+}
+
+.fc-row strong {
+    color: var(--text-primary);
+}
+
+.fc-row .fc-pos,
+.fc-pos {
+    color: var(--mint);
+}
+
+.fc-row .fc-neg,
+.fc-neg {
+    color: var(--coral);
+}
+
+.fc-row.fc-total {
+    border-bottom: 0;
+    padding-top: 14px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.fc-row.fc-total strong {
+    font-size: 20px;
+}
