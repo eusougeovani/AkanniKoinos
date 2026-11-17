@@ -47,6 +47,8 @@ const Transactions = {
         $('#txAccountFilter').addEventListener('change', (e) => { this.filters.account = e.target.value; this.render(); });
 
         $('#txTableBody').addEventListener('click', (e) => {
+            const settleBtn = e.target.closest('[data-settle]');
+            if (settleBtn) { this.settle(settleBtn.dataset.settle); return; }
             const editBtn = e.target.closest('[data-edit]');
             if (editBtn) this.openModal(editBtn.dataset.edit);
         });
@@ -113,6 +115,16 @@ const Transactions = {
         this.applyMethodUI();
     },
 
+    async settle(id) {
+        try {
+            await Store.settleTransaction(id);
+            toast('Baixa registrada — o saldo foi atualizado.');
+        } catch (err) {
+            console.error(err);
+            toast(err && !err.code && err.message ? err.message : 'Erro ao dar baixa.', 'error');
+        }
+    },
+
     // Crédito: a compra vai para a fatura de um cartão — não sai de nenhuma conta agora
     isCreditSelected() {
         const typeBtn = $('#txModalOverlay .type-toggle button.active');
@@ -126,7 +138,11 @@ const Transactions = {
         $('#txCardGroup').classList.toggle('hidden-block', !credit);
         $('#txAccount').closest('.form-group').classList.toggle('hidden-block', credit);
         // o status das compras no cartão é automático: vira "pago" quando a fatura é paga
-        $('#txStatusGroup').classList.toggle('hidden-block', !isExpense || credit);
+        // status vale para receita (Recebido / A receber) e despesa (Pago / Pendente); no cartão é automático
+        $('#txStatusGroup').classList.toggle('hidden-block', credit);
+        const st = $('#txStatus');
+        st.options[0].textContent = isExpense ? 'Pago' : 'Recebido';
+        st.options[1].textContent = isExpense ? 'Pendente' : 'A receber';
     },
 
     openModal(id = null, preset = null) {
@@ -220,7 +236,7 @@ const Transactions = {
         } else {
             payload.expenseType = null;
             payload.paymentMethod = null;
-            payload.status = 'paid';
+            payload.status = $('#txStatus').value;
         }
 
         const btn = $('#txSaveBtn');
@@ -245,7 +261,9 @@ const Transactions = {
     async remove() {
         if (!this.editingId) return;
         const target = Store.state.transactions.find(t => t.id === this.editingId);
-        let msg = 'Excluir esta transação?';
+        let msg = target && target.recurringId
+            ? 'Excluir esta transação? Esta ocorrência da recorrência não será recriada.'
+            : 'Excluir esta transação?';
         if (target && target.source) {
             msg = {
                 transfer: 'Excluir esta transferência? Os dois lançamentos (saída e entrada) serão removidos.',
@@ -307,7 +325,7 @@ const Transactions = {
               <span class="tx-bar ${t.type}"></span>
               <div class="tx-main">
                 <strong>${escapeHtml(t.description)}</strong>
-                <span>${t.type === 'expense' ? (EXPENSE_TYPE_LABELS[t.expenseType] || '') : 'Receita'}${installTag}${cardTag}${sourceTag}</span>
+                <span>${t.type === 'expense' ? (EXPENSE_TYPE_LABELS[t.expenseType] || '') : 'Receita'}${installTag}${t.recurringId ? ' · recorrente' : ''}${cardTag}${sourceTag}</span>
               </div>
             </div>
           </td>
@@ -315,10 +333,11 @@ const Transactions = {
           <td>${Store.accountName(t) ? escapeHtml(Store.accountName(t)) : '—'}</td>
           <td>${t.paymentMethod ? escapeHtml(t.paymentMethod) : '—'}</td>
           <td>${formatDateBR(t.date)}</td>
-          <td>${t.type === 'expense' ? `<span class="pill ${t.status}">${t.status === 'paid' ? 'Pago' : 'Pendente'}</span>` : '<span class="pill paid">Recebido</span>'}</td>
+          <td>${t.status === 'pending' ? `<span class="pill pending">${t.type === 'income' ? 'A receber' : 'Pendente'}</span>` : `<span class="pill paid">${t.type === 'income' ? 'Recebido' : 'Pago'}</span>`}</td>
           <td class="amount-cell num ${t.type}">${t.type === 'income' ? '+' : '-'} ${formatBRL(t.amount)}</td>
           <td>
             <div class="row-actions">
+              ${t.status === 'pending' && !t.cardId && !t.source ? `<button data-settle="${t.id}" title="${t.type === 'income' ? 'Marcar como recebido' : 'Marcar como pago'}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></button>` : ''}
               <button data-edit="${t.id}" title="Editar">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>

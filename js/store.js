@@ -15,6 +15,7 @@ const Store = {
         transactions: [],   // todas as transações do usuário (todas as datas)
         accounts: [],       // contas: bancos, carteiras, investimentos (saldo inicial + lançamentos)
         cards: [],          // cartões de crédito (fechamento, vencimento, limite)
+        recurring: [],      // regras de recorrência (salário, aluguel, assinaturas…)
         goals: [],
         budgets: [],
         vaults: [],          // cofres nomeados (sem meta/prazo obrigatórios)
@@ -24,6 +25,7 @@ const Store = {
     },
     _subscribers: [],
     _unsubs: [],
+    _loaded: {},
 
     subscribe(fn) {
         this._subscribers.push(fn);
@@ -60,6 +62,8 @@ const Store = {
                 .onSnapshot((snap) => {
                     this.state.transactions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                     this.notify();
+                    this._loaded.tx = true;
+                    this._maybeGenerateRecurring();
                 }, (err) => console.error('transactions listener error', err))
         );
 
@@ -69,6 +73,16 @@ const Store = {
                     this.state.accounts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                     this.notify();
                 }, (err) => console.error('accounts listener error', err))
+        );
+
+        this._unsubs.push(
+            userRef.collection('recurring').orderBy('createdAt', 'asc')
+                .onSnapshot((snap) => {
+                    this.state.recurring = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    this.notify();
+                    this._loaded.rec = true;
+                    this._maybeGenerateRecurring();
+                }, (err) => console.error('recurring listener error', err))
         );
 
         this._unsubs.push(
@@ -135,8 +149,9 @@ const Store = {
     },
     // Movimentação de caixa (dinheiro que realmente entrou/saiu das contas): compras no cartão só
     // contam quando a fatura é paga (o pagamento é um lançamento próprio, source.type = 'invoice').
+    // Pendente (a pagar / a receber) ainda não movimentou dinheiro: fica fora do saldo e entra na previsão.
     cash(list) {
-        return list.filter(t => !t.cardId);
+        return list.filter(t => !t.cardId && t.status !== 'pending');
     },
 
     // ---- Contas: consulta -----------------------------------------------------
@@ -182,7 +197,7 @@ const Store = {
         this.state.accounts.forEach(a => { bal[a.id] = Number(a.initialBalance) || 0; });
         let unassigned = 0;
         this.state.transactions.forEach(t => {
-            if (t.cardId) return; // compra no cartão só sai da conta quando a fatura é paga
+            if (t.cardId || t.status === 'pending') return; // cartão: só quando a fatura é paga; pendente: só quando for baixado
             const v = t.type === 'income' ? t.amount : -t.amount;
             const id = this.accountIdOf(t);
             if (id) bal[id] += v; else unassigned += v;
@@ -266,6 +281,13 @@ const Store = {
         const tx = this.state.transactions.find(t => t.id === id);
         const batch = db.batch();
         batch.delete(this.userRef().collection('transactions').doc(id));
+
+        // Ocorrência de uma recorrência: lembra do mês excluído para não recriá-la
+        if (tx && tx.recurringId && this.state.recurring.some(r => r.id === tx.recurringId)) {
+            batch.update(this.userRef().collection('recurring').doc(tx.recurringId), {
+                skippedMonths: firebase.firestore.FieldValue.arrayUnion(tx.recurringMonth),
+            });
+        }
 
         if (tx && tx.source) {
             if (tx.source.type === 'goal') {
@@ -780,6 +802,222 @@ const Store = {
         });
         s.charges.filter(c => c.status !== 'paid').forEach(c => batch.update(col.doc(c.id), { status: 'paid' }));
         await batch.commit();
+    },
+
+    // ---- Recorrências + baixa + previsão -----------------------------------------------
+    // Uma regra mensal gera, por mês, um lançamento comum (id fixo `rec_<regra>_<AAAA-MM>`, marcado com
+    // recurringId/recurringMonth). Meses já passados nascem como realizados; o mês atual e os próximos,
+    // como PENDENTES (a pagar / a receber) até você dar baixa. Excluir uma ocorrência a "pula" para sempre.
+    RECURRING_AHEAD: 2,      // meses futuros já lançados
+    RECURRING_BACKFILL: 60,  // limite de meses para trás ao criar uma regra com início antigo
+
+    _recurringLastDay(y, m0) { return new Date(y, m0 + 1, 0).getDate(); },
+
+    _normalizeRecurring(d) {
+        const expense = d.type === 'expense';
+        return {
+            type: d.type,
+            description: String(d.description || '').trim(),
+            amount: Math.round(Number(d.amount) * 100) / 100,
+            category: d.category,
+            dayOfMonth: Number(d.dayOfMonth),
+            startMonth: d.startMonth,
+            endMonth: d.endMonth || null,
+            cardId: expense && d.cardId ? d.cardId : null,
+            accountId: expense && d.cardId ? null : (d.accountId || null),
+            expenseType: expense ? (d.expenseType || 'recurring') : null,
+            paymentMethod: expense ? (d.cardId ? 'Crédito' : (d.paymentMethod || 'Débito')) : null,
+            active: d.active !== false,
+        };
+    },
+    _validateRecurring(d) {
+        if (!['income', 'expense'].includes(d.type)) throw new Error('Escolha receita ou despesa.');
+        if (!d.description) throw new Error('Informe a descrição.');
+        if (!(d.amount > 0)) throw new Error('Informe um valor maior que zero.');
+        if (!Number.isInteger(d.dayOfMonth) || d.dayOfMonth < 1 || d.dayOfMonth > 31) throw new Error('O dia do mês deve estar entre 1 e 31.');
+        if (!d.category) throw new Error('Escolha a categoria.');
+        if (!/^\d{4}-\d{2}$/.test(d.startMonth || '')) throw new Error('Informe o mês de início.');
+        if (d.endMonth && (!/^\d{4}-\d{2}$/.test(d.endMonth) || d.endMonth < d.startMonth)) throw new Error('O mês final deve ser igual ou posterior ao inicial.');
+        if (d.cardId && !this.cardById(d.cardId)) throw new Error('Cartão não encontrado.');
+    },
+
+    _buildOccurrence(rule, ym, todayYm) {
+        const [y, m] = ym.split('-').map(Number);
+        const day = Math.min(rule.dayOfMonth, this._recurringLastDay(y, m - 1));
+        const date = `${ym}-${String(day).padStart(2, '0')}`;
+        const card = rule.cardId ? this.cardById(rule.cardId) : null;
+        return {
+            ref: this.userRef().collection('transactions').doc(`rec_${rule.id}_${ym}`),
+            data: {
+                type: rule.type,
+                description: rule.description,
+                amount: rule.amount,
+                date,
+                category: rule.category,
+                expenseType: rule.expenseType || null,
+                paymentMethod: rule.paymentMethod || null,
+                account: null,
+                accountId: card ? null : (rule.accountId || null),
+                cardId: card ? card.id : null,
+                invoiceMonth: card ? this.invoiceMonthFor(card, date) : null,
+                // cartão: sempre pendente (vira pago quando a fatura é paga); demais: passado = realizado
+                status: card ? 'pending' : (ym < todayYm ? 'paid' : 'pending'),
+                installments: null,
+                recurringId: rule.id,
+                recurringMonth: ym,
+                createdAt: this.ts(),
+            },
+        };
+    },
+
+    _maybeGenerateRecurring() {
+        if (this._genStarted || !this._loaded.tx || !this._loaded.rec) return;
+        this._genStarted = true;
+        this.generateRecurring();
+    },
+
+    // Cria as ocorrências que faltam. Idempotente: id fixo + checagem dentro de uma transação do Firestore,
+    // então abrir o app em dois aparelhos ao mesmo tempo nunca duplica nem sobrescreve nada.
+    async generateRecurring() {
+        if (this._genRunning) return 0;
+        this._genRunning = true;
+        let created = 0;
+        try {
+            const todayYm = todayISO().slice(0, 7);
+            const last = this.addMonths(todayYm, this.RECURRING_AHEAD);
+            const earliest = this.addMonths(todayYm, -this.RECURRING_BACKFILL);
+            const existing = new Set(this.state.transactions.filter(t => t.recurringId).map(t => `${t.recurringId}|${t.recurringMonth}`));
+            const jobs = [];
+            this.state.recurring.forEach(rule => {
+                if (!rule.active) return;
+                if (rule.cardId && !this.cardById(rule.cardId)) return;
+                const skipped = new Set(rule.skippedMonths || []);
+                // cartão: sem retroativo (compra antiga no cartão exigiria fatura já fechada)
+                let from = rule.cardId && rule.startMonth < todayYm ? todayYm : rule.startMonth;
+                if (from < earliest) from = earliest;
+                const to = rule.endMonth && rule.endMonth < last ? rule.endMonth : last;
+                for (let ym = from; ym <= to; ym = this.addMonths(ym, 1)) {
+                    if (skipped.has(ym) || existing.has(`${rule.id}|${ym}`)) continue;
+                    jobs.push(this._buildOccurrence(rule, ym, todayYm));
+                }
+            });
+            for (const job of jobs) {
+                await db.runTransaction(async (tr) => {
+                    const snap = await tr.get(job.ref);
+                    if (!snap.exists) { tr.set(job.ref, job.data); created++; }
+                });
+            }
+        } catch (err) {
+            console.warn('Recorrências: geração adiada', err);
+        } finally {
+            this._genRunning = false;
+        }
+        return created;
+    },
+
+    async addRecurring(input) {
+        const data = this._normalizeRecurring(input);
+        this._validateRecurring(data);
+        const ref = await this.userRef().collection('recurring').add({ ...data, skippedMonths: [], createdAt: this.ts() });
+        // a regra ainda não está em state.recurring; inclui para gerar já
+        this.state.recurring = [...this.state.recurring, { id: ref.id, ...data, skippedMonths: [] }];
+        await this.generateRecurring();
+        return ref.id;
+    },
+
+    // Editar a regra atualiza só as ocorrências AINDA PENDENTES, e só os campos que mudaram
+    // (o que você ajustou à mão em outros campos é preservado). Realizadas não são tocadas.
+    async updateRecurring(id, changes) {
+        const old = this.state.recurring.find(r => r.id === id);
+        if (!old) throw new Error('Recorrência não encontrada.');
+        const data = this._normalizeRecurring({ ...old, ...changes });
+        this._validateRecurring(data);
+
+        const col = this.userRef().collection('transactions');
+        const batch = db.batch();
+        batch.update(this.userRef().collection('recurring').doc(id), data);
+
+        const val = (o, k) => (o[k] == null ? null : o[k]);
+        const changed = (k) => val(old, k) !== val(data, k);
+        const card = data.cardId ? this.cardById(data.cardId) : null;
+
+        this.state.transactions.filter(t => t.recurringId === id && t.status === 'pending').forEach(t => {
+            const ref = col.doc(t.id);
+            if (data.endMonth && t.recurringMonth > data.endMonth) { batch.delete(ref); return; }
+            const patch = {};
+            ['description', 'amount', 'category', 'expenseType'].forEach(k => { if (changed(k)) patch[k] = data[k]; });
+            if (changed('accountId') || changed('cardId') || changed('paymentMethod')) {
+                patch.cardId = data.cardId;
+                patch.accountId = card ? null : data.accountId;
+                patch.paymentMethod = data.paymentMethod;
+            }
+            let date = t.date;
+            if (changed('dayOfMonth')) {
+                const [y, m] = t.recurringMonth.split('-').map(Number);
+                date = `${t.recurringMonth}-${String(Math.min(data.dayOfMonth, this._recurringLastDay(y, m - 1))).padStart(2, '0')}`;
+                patch.date = date;
+            }
+            if (card && (patch.date || changed('cardId'))) patch.invoiceMonth = this.invoiceMonthFor(card, date);
+            if (!card && changed('cardId')) patch.invoiceMonth = null;
+            if (Object.keys(patch).length) batch.update(ref, patch);
+        });
+        await batch.commit();
+        this.state.recurring = this.state.recurring.map(r => r.id === id ? { ...r, ...data } : r);
+        await this.generateRecurring();
+    },
+
+    // Exclui a regra e as ocorrências pendentes do mês atual em diante; o histórico realizado fica.
+    async deleteRecurring(id) {
+        const todayYm = todayISO().slice(0, 7);
+        const batch = db.batch();
+        batch.delete(this.userRef().collection('recurring').doc(id));
+        this.state.transactions
+            .filter(t => t.recurringId === id && t.status === 'pending' && t.recurringMonth >= todayYm)
+            .forEach(t => batch.delete(this.userRef().collection('transactions').doc(t.id)));
+        await batch.commit();
+    },
+
+    // Baixa: marca uma conta a pagar / a receber como realizada (passa a valer no saldo)
+    async settleTransaction(id) {
+        const t = this.state.transactions.find(x => x.id === id);
+        if (!t) throw new Error('Lançamento não encontrado.');
+        if (t.cardId || t.source) throw new Error('Compras no cartão são baixadas pagando a fatura.');
+        await this.userRef().collection('transactions').doc(id).update({ status: 'paid' });
+    },
+    async settleUntil(dateISO) {
+        const list = this.state.transactions.filter(t => t.status === 'pending' && !t.cardId && !t.source && t.date <= dateISO);
+        for (let i = 0; i < list.length; i += 400) {
+            const batch = db.batch();
+            list.slice(i, i + 400).forEach(t => batch.update(this.userRef().collection('transactions').doc(t.id), { status: 'paid' }));
+            await batch.commit();
+        }
+        return list.length;
+    },
+
+    // Previsão do saldo até o fim do mês: saldo realizado + a receber − a pagar − faturas que vencem no período
+    forecast(year, month0) {
+        const r2 = (n) => Math.round(n * 100) / 100;
+        const endDate = `${monthKey(year, month0)}-${String(this._recurringLastDay(year, month0)).padStart(2, '0')}`;
+        const all = this.state.transactions;
+        const realized = r2(this.initialTotal() + this.cash(all).reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0));
+
+        const pending = all.filter(t => t.status === 'pending' && !t.cardId && !t.source && t.date <= endDate)
+            .sort((a, b) => a.date.localeCompare(b.date));
+        const toReceive = r2(pending.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0));
+        const toPay = r2(pending.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0));
+
+        const invoices = [];
+        this.state.cards.forEach(card => {
+            const months = new Set(all.filter(t => t.cardId === card.id && t.status === 'pending' && t.invoiceMonth).map(t => t.invoiceMonth));
+            months.forEach(ym => {
+                const s = this.invoiceSummary(card, ym);
+                if (s.due > 0.004 && s.dueDate <= endDate) invoices.push({ card, ym, due: s.due, dueDate: s.dueDate });
+            });
+        });
+        invoices.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+        const invoicesTotal = r2(invoices.reduce((s, i) => s + i.due, 0));
+
+        return { endDate, realized, toReceive, toPay, invoicesTotal, projected: r2(realized + toReceive - toPay - invoicesTotal), pending, invoices };
     },
 
     // ---- Importação em lote (CSV) -------------------------------------------

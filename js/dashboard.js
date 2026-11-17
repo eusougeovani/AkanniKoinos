@@ -99,6 +99,17 @@ const Dashboard = {
         $('#statGlobalBalance').textContent = formatBRL(globalBalance);
         $('#statGlobalBalance').className = 'value num' + (globalBalance >= 0 ? ' positive' : ' negative');
 
+        // Previsão até o fim do mês (a receber − a pagar − faturas a vencer); só faz sentido do mês atual em diante
+        const fcEl = $('#statGlobalForecast');
+        if (monthKey(Store.state.selectedYear, Store.state.selectedMonth) >= todayISO().slice(0, 7)) {
+            const fc = Store.forecast(Store.state.selectedYear, Store.state.selectedMonth);
+            const mes = new Date(Store.state.selectedYear, Store.state.selectedMonth, 1).toLocaleDateString('pt-BR', { month: 'long' });
+            fcEl.textContent = `Previsto no fim de ${mes}: ${formatBRL(fc.projected)}`;
+            fcEl.style.color = fc.projected >= 0 ? '' : 'var(--coral)';
+        } else {
+            fcEl.textContent = '';
+        }
+
         $('#statMonthBalance').textContent = formatBRL(monthBalance);
         $('#statMonthBalance').className = 'value num' + (monthBalance >= 0 ? ' positive' : ' negative');
 
