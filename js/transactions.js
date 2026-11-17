@@ -19,6 +19,7 @@ const Transactions = {
             btn.addEventListener('click', () => {
                 $$('.method-opt').forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
+                this.applyMethodUI();
             });
         });
         $('#txHasInstallments').addEventListener('change', (e) => {
@@ -69,18 +70,23 @@ const Transactions = {
         if (budgetSel && currentBudget && cats.includes(currentBudget)) budgetSel.value = currentBudget;
     },
 
-    populateAccountSelects(selectedId = null) {
+    populateAccountSelects(selectedId = null, cardId = null) {
         const filterSel = $('#txAccountFilter');
         const modalSel = $('#txAccount');
+        const cardSel = $('#txCard');
         const currentFilter = filterSel.value;
         // render() chama isto a cada snapshot: preserva o que o usuário já escolheu no modal aberto
         const currentModal = selectedId !== null ? selectedId : modalSel.value;
+        const currentCard = cardId !== null ? cardId : cardSel.value;
 
         filterSel.innerHTML = '<option value="">Conta</option><option value="__none">Sem conta</option>'
-            + Store.accountOptionsHtml('', null, true);
+            + Store.accountOptionsHtml('', null, true)
+            + Store.state.cards.map(c => `<option value="card:${escapeHtml(c.id)}">Cartão ${escapeHtml(c.name)}</option>`).join('');
         filterSel.value = currentFilter;
         modalSel.innerHTML = Store.accountOptionsHtml(currentModal, 'Sem conta específica');
         modalSel.value = currentModal;
+        cardSel.innerHTML = Store.cardOptionsHtml(currentCard);
+        cardSel.value = currentCard;
     },
 
     // Transação vinculada a meta/cofre: modal só para consulta/exclusão (a exclusão desfaz o efeito no saldo)
@@ -92,6 +98,7 @@ const Transactions = {
                 vault: 'Vinculada ao Cofre — edite pelo Cofre',
                 goal: 'Vinculada a uma Meta — só exclusão',
                 transfer: 'Transferência — só exclusão (remove os 2 lados)',
+                invoice: 'Pagamento de fatura — só exclusão (desfaz o pagamento)',
             }[tx.source.type] || 'Transação vinculada — só exclusão';
         }
     },
@@ -103,14 +110,34 @@ const Transactions = {
         $('#txMethodGroup').classList.toggle('hidden-block', !isExpense);
         $('#txInstallmentGroup').classList.toggle('hidden-block', !isExpense);
         $('#txStatusGroup').classList.toggle('hidden-block', !isExpense);
+        this.applyMethodUI();
     },
 
-    openModal(id = null) {
+    // Crédito: a compra vai para a fatura de um cartão — não sai de nenhuma conta agora
+    isCreditSelected() {
+        const typeBtn = $('#txModalOverlay .type-toggle button.active');
+        const method = $('.method-opt.active');
+        return !!(typeBtn && typeBtn.dataset.type === 'expense' && method && method.dataset.method === 'Crédito');
+    },
+    applyMethodUI() {
+        const credit = this.isCreditSelected();
+        const typeBtn = $('#txModalOverlay .type-toggle button.active');
+        const isExpense = !!typeBtn && typeBtn.dataset.type === 'expense';
+        $('#txCardGroup').classList.toggle('hidden-block', !credit);
+        $('#txAccount').closest('.form-group').classList.toggle('hidden-block', credit);
+        // o status das compras no cartão é automático: vira "pago" quando a fatura é paga
+        $('#txStatusGroup').classList.toggle('hidden-block', !isExpense || credit);
+    },
+
+    openModal(id = null, preset = null) {
         this.editingId = id;
         this.setLinkedMode(false);
         this.populateCategorySelects();
         const editingTx = id ? Store.state.transactions.find(t => t.id === id) : null;
-        this.populateAccountSelects(editingTx ? (Store.accountIdOf(editingTx) || '') : '');
+        this.populateAccountSelects(
+            editingTx ? (Store.accountIdOf(editingTx) || '') : '',
+            editingTx ? (editingTx.cardId || '') : ((preset && preset.cardId) || '')
+        );
         $('#txId').value = id || '';
         $('#txDeleteBtn').classList.toggle('hidden-block', !id);
 
@@ -145,8 +172,11 @@ const Transactions = {
             $('#txInstallmentCount').value = 2;
             $('#txInstallmentCount').disabled = true;
             // (visibilidade do bloco de parcelas é controlada por setType: só aparece em despesa)
-            $$('.method-opt').forEach((b, i) => b.classList.toggle('active', i === 0));
+            const presetCard = !!(preset && preset.cardId);
+            $$('.method-opt').forEach((b, i) => b.classList.toggle('active', presetCard ? b.dataset.method === 'Crédito' : i === 0));
+            if (presetCard) this.setType('expense');
         }
+        this.applyMethodUI();
         $('#txModalOverlay').classList.add('show');
     },
 
@@ -169,12 +199,19 @@ const Transactions = {
         }
 
         // accountId é a ligação oficial; `account` (nome em texto) fica nulo para não divergir após renomear contas
-        const payload = { type, description, amount, date, category, accountId, account: null };
+        const payload = { type, description, amount, date, category, accountId, account: null, cardId: null };
 
         if (type === 'expense') {
             payload.expenseType = $('#txExpenseType').value;
             payload.paymentMethod = ($('.method-opt.active') || {}).dataset ? $('.method-opt.active').dataset.method : 'PIX';
             payload.status = $('#txStatus').value;
+            if (payload.paymentMethod === 'Crédito') {
+                if (!$('#txCard').value) { toast('Escolha o cartão da compra.', 'error'); return; }
+                payload.cardId = $('#txCard').value;
+                payload.accountId = null;
+                // novo: pendente até pagar a fatura; edição: mantém o status que já tinha
+                if (this.editingId) delete payload.status; else payload.status = 'pending';
+            }
             // Só na criação: ao editar, o campo `installments` não é enviado e a parcela mantém seu "2/5"
             if (!this.editingId) {
                 const hasInstallments = $('#txHasInstallments').checked;
@@ -210,9 +247,10 @@ const Transactions = {
         const target = Store.state.transactions.find(t => t.id === this.editingId);
         let msg = 'Excluir esta transação?';
         if (target && target.source) {
-            msg = target.source.type === 'transfer'
-                ? 'Excluir esta transferência? Os dois lançamentos (saída e entrada) serão removidos.'
-                : 'Excluir esta transação? O saldo da meta/cofre vinculado será ajustado.';
+            msg = {
+                transfer: 'Excluir esta transferência? Os dois lançamentos (saída e entrada) serão removidos.',
+                invoice: 'Desfazer o pagamento desta fatura? O valor volta para a conta e as compras ficam pendentes.',
+            }[target.source.type] || 'Excluir esta transação? O saldo da meta/cofre vinculado será ajustado.';
         }
         if (!confirm(msg)) return;
         try {
@@ -235,7 +273,8 @@ const Transactions = {
             if (status && t.status !== status) return false;
             if (account) {
                 const accId = Store.accountIdOf(t);
-                if (account === '__none' ? accId : accId !== account) return false;
+                if (account.startsWith('card:')) { if (t.cardId !== account.slice(5)) return false; }
+                else if (account === '__none' ? (accId || t.cardId) : accId !== account) return false;
             }
             if (search) {
                 const hay = `${t.description} ${t.category}`.toLowerCase();
@@ -258,7 +297,8 @@ const Transactions = {
                 const installTag = t.installments && t.installments.total > 1
                     ? ` · ${t.installments.current}/${t.installments.total}`
                     : '';
-                const sourceLabel = { vault: 'Cofre vinculado', goal: 'Meta vinculada', transfer: 'Transferência' };
+                const sourceLabel = { vault: 'Cofre vinculado', goal: 'Meta vinculada', transfer: 'Transferência', invoice: 'Pagamento de fatura' };
+                const cardTag = t.cardId && t.invoiceMonth ? ` · fatura ${t.invoiceMonth.slice(5)}/${t.invoiceMonth.slice(0, 4)}` : '';
                 const sourceTag = t.source ? ` · <span style="color:var(--mint)">${sourceLabel[t.source.type] || 'Vinculada'}</span>` : '';
                 return `
         <tr>
@@ -267,7 +307,7 @@ const Transactions = {
               <span class="tx-bar ${t.type}"></span>
               <div class="tx-main">
                 <strong>${escapeHtml(t.description)}</strong>
-                <span>${t.type === 'expense' ? (EXPENSE_TYPE_LABELS[t.expenseType] || '') : 'Receita'}${installTag}${sourceTag}</span>
+                <span>${t.type === 'expense' ? (EXPENSE_TYPE_LABELS[t.expenseType] || '') : 'Receita'}${installTag}${cardTag}${sourceTag}</span>
               </div>
             </div>
           </td>

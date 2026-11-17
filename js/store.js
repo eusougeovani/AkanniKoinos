@@ -14,6 +14,7 @@ const Store = {
         profile: { name: '', email: '', theme: 'dark', categories: [], rawAccounts: [], accountsMigrated: false },
         transactions: [],   // todas as transações do usuário (todas as datas)
         accounts: [],       // contas: bancos, carteiras, investimentos (saldo inicial + lançamentos)
+        cards: [],          // cartões de crédito (fechamento, vencimento, limite)
         goals: [],
         budgets: [],
         vaults: [],          // cofres nomeados (sem meta/prazo obrigatórios)
@@ -71,6 +72,14 @@ const Store = {
         );
 
         this._unsubs.push(
+            userRef.collection('cards').orderBy('createdAt', 'asc')
+                .onSnapshot((snap) => {
+                    this.state.cards = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    this.notify();
+                }, (err) => console.error('cards listener error', err))
+        );
+
+        this._unsubs.push(
             userRef.collection('goals').orderBy('deadline', 'asc')
                 .onSnapshot((snap) => {
                     this.state.goals = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -124,6 +133,11 @@ const Store = {
     operational(list) {
         return list.filter(t => !t.source);
     },
+    // Movimentação de caixa (dinheiro que realmente entrou/saiu das contas): compras no cartão só
+    // contam quando a fatura é paga (o pagamento é um lançamento próprio, source.type = 'invoice').
+    cash(list) {
+        return list.filter(t => !t.cardId);
+    },
 
     // ---- Contas: consulta -----------------------------------------------------
     // Chave de comparação: sem acentos/caixa/espaços extras ("Itaú" = "itau")
@@ -143,6 +157,10 @@ const Store = {
         return t.account ? this.accountIdByName(t.account) : null;
     },
     accountName(t) {
+        if (t.cardId) {
+            const c = this.cardById(t.cardId);
+            return c ? `Cartão ${c.name}` : 'Cartão';
+        }
         const id = this.accountIdOf(t);
         if (id) return this.state.accounts.find(a => a.id === id).name;
         return t.account || null;
@@ -164,6 +182,7 @@ const Store = {
         this.state.accounts.forEach(a => { bal[a.id] = Number(a.initialBalance) || 0; });
         let unassigned = 0;
         this.state.transactions.forEach(t => {
+            if (t.cardId) return; // compra no cartão só sai da conta quando a fatura é paga
             const v = t.type === 'income' ? t.amount : -t.amount;
             const id = this.accountIdOf(t);
             if (id) bal[id] += v; else unassigned += v;
@@ -181,6 +200,11 @@ const Store = {
     // ---- Transações -----------------------------------------------------------
     async addTransaction(tx) {
         const col = this.userRef().collection('transactions');
+
+        // Compra no cartão: define em qual fatura cai (parcela i → fatura + i meses)
+        const card = tx.cardId ? this.cardById(tx.cardId) : null;
+        if (tx.cardId && !card) throw new Error('Cartão não encontrado.');
+        const firstInvoice = card ? this.invoiceMonthFor(card, tx.date) : null;
 
         if (tx.type === 'expense' && tx.installments && tx.installments.total > 1) {
             const batch = db.batch();
@@ -201,7 +225,8 @@ const Store = {
                     amount: (i === 0 ? firstCents : baseCents) / 100,
                     date: dateStr,
                     installments: { current: i + 1, total: tx.installments.total, groupId },
-                    status: i === 0 ? tx.status : 'pending',
+                    status: card ? 'pending' : (i === 0 ? tx.status : 'pending'),
+                    invoiceMonth: card ? this.addMonths(firstInvoice, i) : null,
                     createdAt: this.ts(),
                 });
             }
@@ -209,6 +234,7 @@ const Store = {
         } else {
             await col.add({
                 ...tx,
+                invoiceMonth: firstInvoice,
                 installments: null,
                 createdAt: this.ts(),
             });
@@ -220,7 +246,19 @@ const Store = {
         if (existing && existing.source) {
             throw new Error('Transação vinculada a meta/cofre: edite pela tela correspondente.');
         }
-        await this.userRef().collection('transactions').doc(id).update(tx);
+        const patch = { ...tx };
+        if (patch.cardId) {
+            const card = this.cardById(patch.cardId);
+            if (!card) throw new Error('Cartão não encontrado.');
+            // só recalcula a fatura se mudou o cartão ou a data (parcelas mantêm a fatura que já têm)
+            if (!existing || existing.cardId !== patch.cardId || existing.date !== patch.date || !existing.invoiceMonth) {
+                patch.invoiceMonth = this.invoiceMonthFor(card, patch.date);
+            }
+        } else {
+            patch.cardId = null;
+            patch.invoiceMonth = null;
+        }
+        await this.userRef().collection('transactions').doc(id).update(patch);
     },
 
     // Excluir uma transação vinculada também desfaz o efeito na meta/cofre (mantém tudo consistente)
@@ -247,6 +285,17 @@ const Store = {
                 this.state.transactions
                     .filter(t => t.id !== id && t.source && t.source.type === 'transfer' && t.source.id === tx.source.id)
                     .forEach(t => batch.delete(this.userRef().collection('transactions').doc(t.id)));
+            } else if (tx.source.type === 'invoice') {
+                // desfazer pagamento: se o que sobrou pago não cobre a fatura, as compras voltam a "pendente"
+                const { cardId, month } = tx.source;
+                const charges = this.invoiceCharges(cardId, month);
+                const total = charges.reduce((s, c) => s + c.amount, 0);
+                const remaining = this.invoicePayments(cardId, month)
+                    .filter(p => p.id !== id).reduce((s, p) => s + p.amount, 0);
+                if (remaining + 0.005 < total) {
+                    charges.filter(c => c.status === 'paid').forEach(c =>
+                        batch.update(this.userRef().collection('transactions').doc(c.id), { status: 'pending' }));
+                }
             }
         }
         await batch.commit();
@@ -593,6 +642,144 @@ const Store = {
             ops.slice(i, i + 400).forEach(fn => fn(batch));
             await batch.commit();
         }
+    },
+
+    // ---- Cartões de crédito e faturas ----------------------------------------------
+    // Compra no cartão = despesa com cardId + invoiceMonth (mês de FECHAMENTO da fatura). Entra nas
+    // estatísticas na data da compra, mas só mexe no saldo quando a fatura é paga (lançamento
+    // source {type:'invoice'}, que fica fora das estatísticas para não contar duas vezes).
+    cardById(id) { return this.state.cards.find(c => c.id === id) || null; },
+
+    _lastDay(y, m0) { return new Date(y, m0 + 1, 0).getDate(); },
+    _ymFmt(y, m0) { const d = new Date(y, m0, 1); return monthKey(d.getFullYear(), d.getMonth()); },
+    addMonths(ym, n) {
+        const [y, m] = ym.split('-').map(Number);
+        return this._ymFmt(y, (m - 1) + n);
+    },
+
+    // Fatura em que cai uma compra: até o dia de fechamento (inclusive) → fatura que fecha neste mês; depois → próxima
+    invoiceMonthFor(card, dateISO) {
+        const [y, m, d] = dateISO.split('-').map(Number);
+        const closing = Math.min(card.closingDay, this._lastDay(y, m - 1));
+        return d <= closing ? this._ymFmt(y, m - 1) : this._ymFmt(y, m);
+    },
+    invoiceDates(card, ym) {
+        const [y, m] = ym.split('-').map(Number);
+        const cd = Math.min(card.closingDay, this._lastDay(y, m - 1));
+        const closingDate = `${ym}-${String(cd).padStart(2, '0')}`;
+        // vencimento: se o dia de vencimento é maior que o de fechamento, é no mesmo mês; senão, no seguinte
+        const due = new Date(y, (m - 1) + (card.dueDay > card.closingDay ? 0 : 1), 1);
+        const dd = Math.min(card.dueDay, this._lastDay(due.getFullYear(), due.getMonth()));
+        const dueDate = `${monthKey(due.getFullYear(), due.getMonth())}-${String(dd).padStart(2, '0')}`;
+        return { closingDate, dueDate };
+    },
+
+    invoiceCharges(cardId, ym) {
+        return this.state.transactions.filter(t => t.cardId === cardId && t.invoiceMonth === ym);
+    },
+    invoicePayments(cardId, ym) {
+        return this.state.transactions.filter(t => t.source && t.source.type === 'invoice' && t.source.id === `${cardId}_${ym}`);
+    },
+    invoiceSummary(card, ym) {
+        const r2 = (n) => Math.round(n * 100) / 100;
+        const charges = this.invoiceCharges(card.id, ym).sort((a, b) => a.date.localeCompare(b.date));
+        const payments = this.invoicePayments(card.id, ym);
+        const total = r2(charges.reduce((s, t) => s + t.amount, 0));
+        const paid = r2(payments.reduce((s, t) => s + t.amount, 0));
+        const due = r2(Math.max(0, total - paid));
+        const { closingDate, dueDate } = this.invoiceDates(card, ym);
+        let status;
+        if (total === 0 && paid === 0) status = 'empty';
+        else if (due <= 0.004) status = 'paid';
+        else if (todayISO() > closingDate) status = 'closed';
+        else status = 'open';
+        return { ym, charges, payments, total, paid, due, closingDate, dueDate, status };
+    },
+    // Fatura "atual" do cartão: a que recebe compras de hoje (ou a seguinte, se esta já foi paga)
+    currentInvoiceMonth(card) {
+        const cur = this.invoiceMonthFor(card, todayISO());
+        return this.invoiceSummary(card, cur).status === 'paid' ? this.addMonths(cur, 1) : cur;
+    },
+    // Limite comprometido = compras ainda não pagas (inclui parcelas futuras)
+    cardUsed(cardId) {
+        return Math.round(this.state.transactions
+            .filter(t => t.cardId === cardId && t.status !== 'paid')
+            .reduce((s, t) => s + t.amount, 0) * 100) / 100;
+    },
+    cardsOpenTotal() {
+        return Math.round(this.state.cards.reduce((s, c) => s + this.cardUsed(c.id), 0) * 100) / 100;
+    },
+    cardTxCount(cardId) {
+        return this.state.transactions.filter(t => t.cardId === cardId).length;
+    },
+    cardOptionsHtml(selectedId = '', emptyLabel = 'Selecione o cartão') {
+        const opts = this.state.cards
+            .filter(c => !c.archived || c.id === selectedId)
+            .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.archived ? ' (arquivado)' : ''}</option>`)
+            .join('');
+        return (emptyLabel === null ? '' : `<option value="">${escapeHtml(emptyLabel)}</option>`) + opts;
+    },
+
+    _validateCard(d, exceptId) {
+        const k = this.accountKey(d.name);
+        if (!k) throw new Error('Informe o nome do cartão.');
+        if (this.state.cards.some(c => c.id !== exceptId && this.accountKey(c.name) === k)) throw new Error('Já existe um cartão com esse nome.');
+        const okDay = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
+        if (!okDay(d.closingDay)) throw new Error('Dia de fechamento deve estar entre 1 e 31.');
+        if (!okDay(d.dueDay)) throw new Error('Dia de vencimento deve estar entre 1 e 31.');
+        if (!(d.limit >= 0)) throw new Error('Limite inválido.');
+    },
+    async addCard({ name, limit, closingDay, dueDay, payAccountId }) {
+        const data = { name: String(name || '').trim(), limit: Number(limit) || 0, closingDay: Number(closingDay), dueDay: Number(dueDay) };
+        this._validateCard(data);
+        const ref = await this.userRef().collection('cards').add({
+            ...data, payAccountId: payAccountId || null, archived: false, createdAt: this.ts(),
+        });
+        return ref.id;
+    },
+    async updateCard(id, data) {
+        const current = this.cardById(id);
+        const merged = { ...current, ...data };
+        if (data.name != null) merged.name = String(data.name).trim();
+        this._validateCard(merged, id);
+        const patch = { ...data };
+        if (patch.name != null) patch.name = merged.name;
+        await this.userRef().collection('cards').doc(id).update(patch);
+    },
+    async deleteCard(id) {
+        if (this.cardTxCount(id) > 0) throw new Error('Este cartão tem compras — arquive em vez de excluir.');
+        await this.userRef().collection('cards').doc(id).delete();
+    },
+
+    // Paga o que falta da fatura: uma saída na conta escolhida + compras da fatura viram "pagas"
+    async payInvoice({ cardId, ym, accountId, date }) {
+        const card = this.cardById(cardId);
+        if (!card) throw new Error('Cartão não encontrado.');
+        const acc = this.state.accounts.find(a => a.id === accountId);
+        if (!acc) throw new Error('Selecione a conta que vai pagar a fatura.');
+        if (!date) throw new Error('Informe a data do pagamento.');
+        const s = this.invoiceSummary(card, ym);
+        if (s.due <= 0.004) throw new Error('Esta fatura não tem valor a pagar.');
+
+        const col = this.userRef().collection('transactions');
+        const batch = db.batch();
+        batch.set(col.doc(), {
+            type: 'expense',
+            description: `Fatura ${card.name} — ${ym.slice(5)}/${ym.slice(0, 4)}`,
+            amount: s.due,
+            date,
+            category: 'Fatura',
+            expenseType: null,
+            paymentMethod: null,
+            account: null,
+            accountId,
+            status: 'paid',
+            installments: null,
+            source: { type: 'invoice', id: `${cardId}_${ym}`, cardId, month: ym },
+            createdAt: this.ts(),
+        });
+        s.charges.filter(c => c.status !== 'paid').forEach(c => batch.update(col.doc(c.id), { status: 'paid' }));
+        await batch.commit();
     },
 
     // ---- Importação em lote (CSV) -------------------------------------------

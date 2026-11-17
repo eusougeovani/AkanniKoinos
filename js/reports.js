@@ -39,7 +39,7 @@ const Reports = {
         const op = Store.operational(tx);
         const income = op.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
         const expense = op.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-        const saved = tx.filter(t => t.source && t.source.type !== 'transfer').reduce((s, t) => s + (t.type === 'expense' ? t.amount : -t.amount), 0);
+        const saved = tx.filter(t => t.source && (t.source.type === 'goal' || t.source.type === 'vault')).reduce((s, t) => s + (t.type === 'expense' ? t.amount : -t.amount), 0);
 
         doc.setFontSize(10);
         doc.text(`Entradas: ${formatBRL(income)}`, 14, 44);

@@ -3,7 +3,7 @@
    ========================================================================== */
 
 const PAGE_TITLES = {
-    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia', vault: 'Cofre', accounts: 'Contas',
+    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia', vault: 'Cofre', accounts: 'Contas', cards: 'Cartões',
     alerts: 'Alertas de gastos', reports: 'Relatórios', import: 'Importar CSV', settings: 'Configurações',
 };
 
@@ -25,6 +25,7 @@ const App = {
         Goals.init();
         Vault.init();
         Accounts.init();
+        Cards.init();
         Alerts.init();
         Reports.init();
         CsvImport.init();
@@ -45,6 +46,7 @@ const App = {
         Goals.render();
         Vault.render();
         Accounts.render();
+        Cards.render();
         Alerts.render();
         this.renderSettings(state);
     },

@@ -195,7 +195,9 @@ const Accounts = {
         $('#accountsTotal').textContent = formatBRL(total);
         $('#accountsTotal').className = 'value num' + (total >= 0 ? ' positive' : ' negative');
         const activeCount = list.filter(x => !x.account.archived).length;
-        $('#accountsTotalHint').textContent = `${activeCount} conta${activeCount === 1 ? '' : 's'} ativa${activeCount === 1 ? '' : 's'}`;
+        const owed = Store.cardsOpenTotal();
+        $('#accountsTotalHint').textContent = `${activeCount} conta${activeCount === 1 ? '' : 's'} ativa${activeCount === 1 ? '' : 's'}`
+            + (owed > 0 ? ` · ${formatBRL(owed)} a pagar nos cartões` : '');
 
         const card = ({ account: a, balance }) => `
       <div class="goal-card${a.archived ? ' archived' : ''}">
