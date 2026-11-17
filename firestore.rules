@@ -22,6 +22,12 @@ service cloud.firestore {
         allow create, update: if isOwner(userId) && isValidAccount();
       }
 
+      // Cartões de crédito (fechamento, vencimento, limite)
+      match /cards/{cardId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidCard();
+      }
+
       // Metas de economia
       match /goals/{goalId} {
         allow read, delete: if isOwner(userId);
@@ -78,6 +84,14 @@ service cloud.firestore {
       return d.name is string && d.name.size() > 0 && d.name.size() <= 60
         && d.type in ['checking', 'savings', 'wallet', 'investment']
         && d.initialBalance is number;
+    }
+
+    function isValidCard() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.limit is number && d.limit >= 0
+        && d.closingDay is int && d.closingDay >= 1 && d.closingDay <= 31
+        && d.dueDay is int && d.dueDay >= 1 && d.dueDay <= 31;
     }
 
     function isValidGoal() {

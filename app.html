@@ -75,6 +75,14 @@
                     </svg>
                     <span class="label">Contas</span>
                 </a>
+                <a href="#" class="nav-item" data-view="cards">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <rect x="2" y="5" width="20" height="14" rx="2" />
+                        <path d="M2 10h20M6 15h4" />
+                    </svg>
+                    <span class="label">Cartões</span>
+                </a>
                 <a href="#" class="nav-item" data-view="goals">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="9" />
@@ -319,6 +327,92 @@
                         <div class="delta" id="accountsTotalHint"></div>
                     </div>
                     <div class="goal-grid" id="accountGrid"></div>
+                </section>
+
+                <!-- ============ CARDS ============ -->
+                <section class="view" id="view-cards">
+
+                    <!-- Nível 1: cartões -->
+                    <div id="cardListLevel">
+                        <div class="page-head">
+                            <div>
+                                <h2>Cartões de crédito</h2>
+                                <p class="desc">Limite, fatura de cada mês e pagamento — as compras só saem da conta quando
+                                    você paga a fatura.</p>
+                            </div>
+                            <button class="btn btn-primary" id="newCardBtn" style="width:auto; padding:11px 18px;">+ Novo
+                                cartão</button>
+                        </div>
+                        <div class="goal-grid" id="cardGrid"></div>
+                    </div>
+
+                    <!-- Nível 2: fatura do cartão -->
+                    <div class="hidden-block" id="cardDetailLevel">
+                        <button class="btn btn-ghost" id="cardBackBtn"
+                            style="width:auto; padding:9px 14px; margin-bottom:16px;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M15 18l-6-6 6-6" />
+                            </svg>
+                            Voltar aos cartões
+                        </button>
+
+                        <div class="page-head">
+                            <div>
+                                <h2 id="cardDetailName">—</h2>
+                                <p class="desc" id="cardDetailSub"></p>
+                            </div>
+                            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                                <button class="btn btn-ghost" id="cardEditBtn"
+                                    style="width:auto; padding:11px 16px;">Editar cartão</button>
+                                <button class="btn btn-primary" id="cardBuyBtn"
+                                    style="width:auto; padding:11px 18px;">+ Compra</button>
+                            </div>
+                        </div>
+
+                        <div class="inv-nav">
+                            <button class="btn btn-ghost" id="invPrevBtn" style="width:auto; padding:8px 12px;"
+                                aria-label="Fatura anterior">‹</button>
+                            <h3 id="invMonthLabel">—</h3>
+                            <button class="btn btn-ghost" id="invNextBtn" style="width:auto; padding:8px 12px;"
+                                aria-label="Próxima fatura">›</button>
+                        </div>
+
+                        <div class="stat-grid" style="grid-template-columns: 1fr; max-width:360px; margin-bottom:16px;">
+                            <div class="stat-card">
+                                <div class="label">Total da fatura <span id="invStatus"></span></div>
+                                <div class="value num" id="invTotal">R$ 0,00</div>
+                                <div class="delta" id="invDates"></div>
+                                <div class="delta" id="invPaidInfo"></div>
+                            </div>
+                        </div>
+
+                        <div style="margin-bottom:16px;">
+                            <button class="btn btn-primary hidden-block" id="invPayBtn"
+                                style="width:auto; padding:11px 18px;">Pagar fatura</button>
+                        </div>
+
+                        <div class="table-wrap">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Data</th>
+                                        <th>Compra</th>
+                                        <th>Categoria</th>
+                                        <th style="text-align:right">Valor</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="invTableBody"></tbody>
+                            </table>
+                            <div class="pagination">
+                                <span id="invCount">0 compras</span>
+                                <span></span>
+                            </div>
+                        </div>
+
+                        <div id="invPayments" style="margin-top:16px;"></div>
+                    </div>
                 </section>
 
                 <!-- ============ TRANSACTIONS ============ -->
@@ -707,6 +801,11 @@
                     <select id="txAccount"></select>
                 </div>
 
+                <div class="form-group hidden-block" id="txCardGroup">
+                    <label>Cartão de crédito</label>
+                    <select id="txCard"></select>
+                </div>
+
                 <div class="form-group hidden-block" id="txMethodGroup">
                     <label>Método de pagamento</label>
                     <div class="method-grid">
@@ -933,6 +1032,91 @@
         </div>
     </div>
 
+    <!-- ============ CARD MODAL ============ -->
+    <div class="modal-overlay" id="cardModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3 id="cardModalTitle">Novo cartão</h3>
+                <button class="modal-close" id="cardModalClose">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Nome do cartão</label>
+                    <input type="text" id="cardName" maxlength="60" placeholder="Ex: Nubank, Itaú Visa…">
+                </div>
+                <div class="form-group">
+                    <label>Limite (R$)</label>
+                    <input type="number" id="cardLimit" step="0.01" min="0" placeholder="0 = sem limite informado">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Dia de fechamento</label>
+                        <input type="number" id="cardClosing" min="1" max="31" step="1" placeholder="Ex: 5">
+                    </div>
+                    <div class="form-group">
+                        <label>Dia de vencimento</label>
+                        <input type="number" id="cardDue" min="1" max="31" step="1" placeholder="Ex: 12">
+                    </div>
+                </div>
+                <p class="desc" style="margin:0 0 14px; font-size:12px;">Compras até o dia de fechamento (inclusive)
+                    entram na fatura que fecha nesse mês; depois, na seguinte. Cada banco conta de um jeito: se uma
+                    compra cair na fatura errada, ajuste o dia de fechamento em 1.</p>
+                <div class="form-group">
+                    <label>Conta que paga a fatura (opcional)</label>
+                    <select id="cardPayAccount"></select>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="cardCancelBtn">Cancelar</button>
+                <button class="btn btn-ghost hidden-block" id="cardArchiveBtn">Arquivar</button>
+                <button class="btn btn-danger hidden-block" id="cardDeleteBtn">Excluir</button>
+                <button class="btn btn-primary" id="cardSaveBtn">Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ PAY INVOICE MODAL ============ -->
+    <div class="modal-overlay" id="payModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3 id="payInvoiceTitle">Pagar fatura</h3>
+                <button class="modal-close" id="payModalClose">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Pagar com a conta</label>
+                    <select id="payAccount"></select>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Valor (R$)</label>
+                        <input type="number" id="payAmount" step="0.01" disabled>
+                    </div>
+                    <div class="form-group">
+                        <label>Data do pagamento</label>
+                        <input type="date" id="payDate">
+                    </div>
+                </div>
+                <p class="desc" style="margin:0; font-size:12px;">Paga o valor que falta da fatura. As compras ficam
+                    marcadas como pagas e o valor sai da conta escolhida.</p>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="payCancelBtn">Cancelar</button>
+                <button class="btn btn-primary" id="paySaveBtn">Pagar fatura</button>
+            </div>
+        </div>
+    </div>
+
     <!-- ============ ACCOUNT MODAL ============ -->
     <div class="modal-overlay" id="accModalOverlay">
         <div class="modal">
@@ -1077,6 +1261,7 @@
     <script src="js/goals.js"></script>
     <script src="js/vault.js"></script>
     <script src="js/accounts.js"></script>
+    <script src="js/cards.js"></script>
     <script src="js/alerts.js"></script>
     <script src="js/reports.js"></script>
     <script src="js/csv-import.js"></script>
