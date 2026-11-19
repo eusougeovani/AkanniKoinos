@@ -66,6 +66,8 @@ function toast(message, type = 'success') {
     if (!stack) return;
     const el = document.createElement('div');
     el.className = `toast${type === 'error' ? ' error' : ''}`;
+    // erro interrompe a leitura (alert); sucesso é anunciado com calma (status)
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
     el.textContent = message;
     stack.appendChild(el);
     setTimeout(() => {

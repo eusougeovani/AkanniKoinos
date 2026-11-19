@@ -48,12 +48,14 @@ const Dashboard = {
         const start = new Date(base.getFullYear(), base.getMonth() - 11, 1);
         const startKey = `${monthKey(start.getFullYear(), start.getMonth())}-01`;
 
-        // saldo inicial das contas conta desde o começo; depois entram os lançamentos mês a mês
-        let running = Store.initialTotal() + this.net(Store.cash(allTx.filter(t => t.date && t.date < startKey)));
+        // saldo no início da janela de 12 meses (saldo inicial + resumo dos meses fechados + janela ao vivo),
+        // depois soma o movimento de cada mês (do resumo, se fechado; dos lançamentos, se aberto)
+        const startYm = startKey.slice(0, 7);
+        let running = Store.cashBalanceBefore(startYm);
         const labels = [], values = [];
         for (let i = 11; i >= 0; i--) {
             const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
-            running += this.net(Store.cash(Store.transactionsForMonth(d.getFullYear(), d.getMonth())));
+            running += Store.cashNetForMonth(monthKey(d.getFullYear(), d.getMonth()));
             labels.push(d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''));
             values.push(Math.round(running * 100) / 100);
         }
@@ -90,7 +92,7 @@ const Dashboard = {
     // ---- Cards --------------------------------------------------------------
     renderStats(allTx, opMonthTx) {
         // saldo = dinheiro nas contas: compras no cartão só entram quando a fatura é paga
-        const globalBalance = Store.initialTotal() + this.net(Store.cash(allTx));
+        const globalBalance = Store.cashBalance();
         const income = opMonthTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
         const expense = opMonthTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
         const monthBalance = income - expense;

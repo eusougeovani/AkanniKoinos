@@ -8,11 +8,13 @@
         (function () {
             try {
                 var t = localStorage.getItem('koinos-theme');
+                // sem preferência salva: segue o tema do aparelho
+                if (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) t = 'light';
                 if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
             } catch (e) { }
         })();
     </script>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <meta name="author" content="GeoCODE Programmer | Geovani Santos">
     <meta name="theme-color" content="#00684A">
     <meta name="mobile-web-app-capable" content="yes">
@@ -30,7 +32,9 @@
 
 <body>
 
-    <div class="loading-overlay" id="bootLoader">
+    <a class="skip-link" href="#mainContent">Pular para o conteúdo</a>
+
+    <div class="loading-overlay" id="bootLoader" role="status" aria-live="polite">
         <svg class="mark" viewBox="0 0 40 40" fill="none">
             <rect width="40" height="40" rx="10" fill="#2FE6A0" fill-opacity=".14" />
             <path d="M12 27V13l8 7 8-7v14" stroke="#2FE6A0" stroke-width="2.4" stroke-linecap="round"
@@ -90,6 +94,14 @@
                     </svg>
                     <span class="label">Recorrentes</span>
                 </a>
+                <a href="#" class="nav-item" data-view="analytics">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round">
+                        <path d="M3 3v18h18" />
+                        <path d="M7 15l4-5 3 3 5-7" />
+                    </svg>
+                    <span class="label">Análises</span>
+                </a>
                 <a href="#" class="nav-item" data-view="goals">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="9" />
@@ -131,7 +143,7 @@
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                         <path d="M17 8l-5-5-5 5M12 3v12" />
                     </svg>
-                    <span class="label">Importar CSV</span>
+                    <span class="label">Importar extrato</span>
                 </a>
                 <a href="#" class="nav-item" data-view="settings">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -155,6 +167,31 @@
         </aside>
 
         <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+        <!-- ============ NAVEGAÇÃO INFERIOR (celular) ============ -->
+        <nav class="bottom-nav" id="bottomNav" aria-label="Navegação rápida">
+            <button type="button" class="bn-item" data-go="dashboard"><svg viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10" />
+                </svg><span>Início</span></button>
+            <button type="button" class="bn-item" data-go="transactions"><svg viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+                </svg><span>Transações</span></button>
+            <button type="button" class="bn-fab" id="fabNewTx" aria-label="Nova transação"><svg viewBox="0 0 24 24"
+                    fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 5v14M5 12h14" />
+                </svg></button>
+            <button type="button" class="bn-item" data-go="accounts"><svg viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 21h18M5 21V10M9 21V10M15 21V10M19 21V10M2 10l10-7 10 7" />
+                </svg><span>Contas</span></button>
+            <button type="button" class="bn-item" id="bnMore" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 6h16M4 12h16M4 18h16" />
+                </svg><span>Mais</span></button>
+        </nav>
+
 
         <!-- ============ MAIN ============ -->
         <div class="main">
@@ -217,10 +254,14 @@
 
             </header>
 
-            <main class="content">
+            <main class="content" id="mainContent" tabindex="-1">
+                <div class="sync-banner hidden-block" id="syncBanner" role="status">
+                    Calculando seus saldos históricos… isso acontece só na primeira vez e leva alguns segundos.
+                </div>
 
                 <!-- ============ DASHBOARD ============ -->
                 <section class="view active" id="view-dashboard">
+                    <h2 class="sr-only">Visão geral das suas finanças</h2>
                     <div class="stat-grid">
                         <div class="stat-card">
                             <div class="label">Saldo Global <span class="icon-badge mint"><svg width="14" height="14"
@@ -320,7 +361,8 @@
                     <div class="page-head">
                         <div>
                             <h2>Contas</h2>
-                            <p class="desc">Saldo de cada banco, carteira e investimento — e transferências entre eles.</p>
+                            <p class="desc">Saldo de cada banco, carteira e investimento — e transferências entre eles.
+                            </p>
                         </div>
                         <div style="display:flex; gap:8px; flex-wrap:wrap;">
                             <button class="btn btn-ghost" id="newTransferBtn" style="width:auto; padding:11px 18px;">⇄
@@ -345,10 +387,12 @@
                         <div class="page-head">
                             <div>
                                 <h2>Cartões de crédito</h2>
-                                <p class="desc">Limite, fatura de cada mês e pagamento — as compras só saem da conta quando
+                                <p class="desc">Limite, fatura de cada mês e pagamento — as compras só saem da conta
+                                    quando
                                     você paga a fatura.</p>
                             </div>
-                            <button class="btn btn-primary" id="newCardBtn" style="width:auto; padding:11px 18px;">+ Novo
+                            <button class="btn btn-primary" id="newCardBtn" style="width:auto; padding:11px 18px;">+
+                                Novo
                                 cartão</button>
                         </div>
                         <div class="goal-grid" id="cardGrid"></div>
@@ -373,8 +417,8 @@
                             <div style="display:flex; gap:10px; flex-wrap:wrap;">
                                 <button class="btn btn-ghost" id="cardEditBtn"
                                     style="width:auto; padding:11px 16px;">Editar cartão</button>
-                                <button class="btn btn-primary" id="cardBuyBtn"
-                                    style="width:auto; padding:11px 18px;">+ Compra</button>
+                                <button class="btn btn-primary" id="cardBuyBtn" style="width:auto; padding:11px 18px;">+
+                                    Compra</button>
                             </div>
                         </div>
 
@@ -428,7 +472,8 @@
                     <div class="page-head">
                         <div>
                             <h2>Recorrentes e previsão</h2>
-                            <p class="desc">Salário, aluguel, assinaturas… lançados sozinhos todo mês — e quanto vai sobrar
+                            <p class="desc">Salário, aluguel, assinaturas… lançados sozinhos todo mês — e quanto vai
+                                sobrar
                                 até o fim do mês.</p>
                         </div>
                         <button class="btn btn-primary" id="newRecBtn" style="width:auto; padding:11px 18px;">+ Nova
@@ -437,11 +482,11 @@
 
                     <div class="stat-grid cols-3">
                         <div class="stat-card">
-                            <div class="label">Receitas recorrentes / mês</div>
+                            <div class="label">Receitas recorrentes / mês (média)</div>
                             <div class="value num positive" id="recIncomeTotal">R$ 0,00</div>
                         </div>
                         <div class="stat-card">
-                            <div class="label">Despesas recorrentes / mês</div>
+                            <div class="label">Despesas recorrentes / mês (média)</div>
                             <div class="value num negative" id="recExpenseTotal">R$ 0,00</div>
                         </div>
                         <div class="stat-card">
@@ -455,11 +500,16 @@
                             <h3>Previsão do saldo</h3>
                             <span class="tag" id="fcMonthTag"></span>
                         </div>
-                        <div class="fc-row"><span>Saldo realizado hoje</span><strong class="num" id="fcRealized">R$ 0,00</strong></div>
-                        <div class="fc-row"><span>A receber</span><strong class="num fc-pos" id="fcReceive">+ R$ 0,00</strong></div>
-                        <div class="fc-row"><span>A pagar</span><strong class="num fc-neg" id="fcPay">− R$ 0,00</strong></div>
-                        <div class="fc-row"><span>Faturas de cartão a vencer</span><strong class="num fc-neg" id="fcInvoices">− R$ 0,00</strong></div>
-                        <div class="fc-row fc-total"><span>Saldo previsto</span><strong class="num" id="fcProjected">R$ 0,00</strong></div>
+                        <div class="fc-row"><span>Saldo realizado hoje</span><strong class="num" id="fcRealized">R$
+                                0,00</strong></div>
+                        <div class="fc-row"><span>A receber</span><strong class="num fc-pos" id="fcReceive">+ R$
+                                0,00</strong></div>
+                        <div class="fc-row"><span>A pagar</span><strong class="num fc-neg" id="fcPay">− R$ 0,00</strong>
+                        </div>
+                        <div class="fc-row"><span>Faturas de cartão a vencer</span><strong class="num fc-neg"
+                                id="fcInvoices">− R$ 0,00</strong></div>
+                        <div class="fc-row fc-total"><span>Saldo previsto</span><strong class="num" id="fcProjected">R$
+                                0,00</strong></div>
                     </div>
 
                     <div class="page-head" style="margin-bottom:10px;">
@@ -468,7 +518,8 @@
                             <p class="desc">Lançamentos pendentes até o fim do mês. Use ✓ quando pagar ou receber — aí o
                                 saldo das contas é atualizado.</p>
                         </div>
-                        <button class="btn btn-ghost" id="recSettleBtn" style="width:auto; padding:9px 14px;">Dar baixa em
+                        <button class="btn btn-ghost" id="recSettleBtn" style="width:auto; padding:9px 14px;">Dar baixa
+                            em
                             tudo até hoje</button>
                     </div>
                     <div class="table-wrap" style="margin-bottom:26px;">
@@ -507,6 +558,105 @@
                                 </tr>
                             </thead>
                             <tbody id="recTableBody"></tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!-- ============ ANALYTICS ============ -->
+                <section class="view" id="view-analytics" aria-labelledby="anHeading">
+                    <div class="page-head">
+                        <div>
+                            <h2 id="anHeading">Análises de gastos</h2>
+                            <p class="desc" id="anSubtitle"></p>
+                        </div>
+                        <div class="seg" id="anRange" role="group" aria-label="Período da análise">
+                            <button type="button" data-range="month" aria-pressed="true">Mês</button>
+                            <button type="button" data-range="3m" aria-pressed="false">3 meses</button>
+                            <button type="button" data-range="year" aria-pressed="false">Ano</button>
+                        </div>
+                    </div>
+
+                    <div class="stat-grid cols-4">
+                        <div class="stat-card">
+                            <div class="label">Taxa de poupança</div>
+                            <div class="value num" id="anSavings">—</div>
+                            <div class="delta" id="anSavingsHint"></div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="label">Gasto médio por dia</div>
+                            <div class="value num" id="anAvgDaily">—</div>
+                            <div class="delta" id="anAvgDailyHint"></div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="label">Maior gasto</div>
+                            <div class="value num" id="anTop">—</div>
+                            <div class="delta" id="anTopHint"></div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="label">Fixo × variável</div>
+                            <div class="value num" id="anFixed">—</div>
+                            <div class="delta" id="anFixedHint"></div>
+                        </div>
+                    </div>
+
+                    <div class="card" style="margin-bottom:22px;">
+                        <div class="card-head">
+                            <h3>Destaques</h3>
+                        </div>
+                        <ul class="insights" id="anInsights"></ul>
+                    </div>
+
+                    <div class="grid-2">
+                        <div class="card">
+                            <div class="card-head">
+                                <h3>Receitas × despesas</h3><span class="tag">12 meses</span>
+                            </div>
+                            <div class="chart-wrap"><canvas id="chartAnTrend" role="img"
+                                    aria-label="Gráfico de barras de receitas e despesas dos últimos 12 meses"></canvas>
+                            </div>
+                            <p class="sr-only" id="anTrendText"></p>
+                        </div>
+                        <div class="card">
+                            <div class="card-head">
+                                <h3>Gastos por dia da semana</h3>
+                            </div>
+                            <div class="chart-wrap"><canvas id="chartAnWeekday" role="img"
+                                    aria-label="Gráfico de barras de despesas por dia da semana"></canvas></div>
+                            <p class="sr-only" id="anWeekdayText"></p>
+                        </div>
+                    </div>
+
+                    <div class="grid-2">
+                        <div class="card">
+                            <div class="card-head">
+                                <h3>Categorias</h3><span class="tag">vs. período anterior</span>
+                            </div>
+                            <ul class="cat-list" id="anCategories"></ul>
+                        </div>
+                        <div class="card">
+                            <div class="card-head">
+                                <h3>Forma de pagamento</h3>
+                            </div>
+                            <div id="anMethods"></div>
+                        </div>
+                    </div>
+
+                    <div class="page-head" style="margin:22px 0 10px;">
+                        <div>
+                            <h3 style="font-size:16px;">Maiores gastos do período</h3>
+                        </div>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Data</th>
+                                    <th>Descrição</th>
+                                    <th>Categoria</th>
+                                    <th style="text-align:right">Valor</th>
+                                </tr>
+                            </thead>
+                            <tbody id="anTopBody"></tbody>
                         </table>
                     </div>
                 </section>
@@ -576,6 +726,8 @@
                         <div class="pagination">
                             <span id="txCount">0 transações</span>
                             <span id="txFilterInfo"></span>
+                            <button class="btn btn-ghost hidden-block" id="txMoreBtn" type="button"
+                                style="width:auto; padding:8px 14px;">Mostrar mais</button>
                         </div>
                     </div>
                 </section>
@@ -737,23 +889,40 @@
                 <section class="view" id="view-import">
                     <div class="page-head">
                         <div>
-                            <h2>Importar CSV</h2>
-                            <p class="desc">Traga seu histórico de outra planilha ou banco. Colunas esperadas: data,
-                                descrição, categoria, conta (opcional), valor, tipo.</p>
+                            <h2>Importar extrato</h2>
+                            <p class="desc">Traga o extrato do seu banco (<strong>OFX</strong>) ou uma planilha
+                                (<strong>CSV</strong> com data, descrição, valor e, se quiser, categoria, conta e tipo).
+                                Lançamentos que já existem são ignorados.</p>
                         </div>
                     </div>
                     <div class="card">
-                        <div class="dropzone" id="dropzone">
+                        <div class="dropzone" id="dropzone" role="button" tabindex="0"
+                            aria-label="Selecionar arquivo de extrato (.ofx ou .csv)">
                             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                                 <path d="M17 8l-5-5-5 5M12 3v12" />
                             </svg>
-                            <p>Arraste seu arquivo .csv aqui ou <span class="browse" id="browseBtn">selecione um
+                            <p>Arraste seu arquivo .ofx ou .csv aqui ou <span class="browse" id="browseBtn">selecione um
                                     arquivo</span></p>
-                            <input type="file" id="csvFileInput" accept=".csv" style="display:none">
+                            <input type="file" id="csvFileInput" accept=".csv,.ofx,.qfx" style="display:none">
                         </div>
                         <div class="import-preview hidden-block" id="importPreview">
+                            <div class="hidden-block" id="importOfxBox" style="margin-bottom:16px;">
+                                <p class="desc" id="importOfxInfo" style="margin:0 0 10px;"></p>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="importTarget">Importar para</label>
+                                        <select id="importTarget"></select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label class="inline-check"><input type="checkbox" id="importInvert"> Inverter
+                                            sinais
+                                            (use se as despesas aparecerem como receita)</label>
+                                    </div>
+                                </div>
+                                <p class="desc" id="importOfxNotes" style="margin:0; font-size:12px;"></p>
+                            </div>
                             <div class="import-summary">
                                 <div class="isum">Linhas lidas <strong id="impRows">0</strong></div>
                                 <div class="isum">Reconhecidas <strong id="impOk">0</strong></div>
@@ -805,7 +974,8 @@
                             <textarea id="settingsCategories" rows="3"></textarea>
                         </div>
                         <p class="desc" style="margin:0 0 16px;">Contas e instituições agora são gerenciadas na aba
-                            <strong>Contas</strong>.</p>
+                            <strong>Contas</strong>.
+                        </p>
                         <button class="btn btn-primary" id="saveSettingsBtn"
                             style="width:auto;padding:11px 18px;">Salvar</button>
                         <button class="btn btn-ghost" id="logoutBtn"
@@ -1128,6 +1298,40 @@
         </div>
     </div>
 
+    <!-- ============ SETTLE MODAL (dar baixa) ============ -->
+    <div class="modal-overlay" id="settleModalOverlay">
+        <div class="modal">
+            <div class="modal-head">
+                <h3 id="settleTitle">Marcar como pago</h3>
+                <button class="modal-close" id="settleModalClose" type="button">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <p class="desc" id="settleInfo" style="margin:0 0 14px;"></p>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label id="settleDateLabel" for="settleDate">Data em que pagou</label>
+                        <input type="date" id="settleDate">
+                    </div>
+                    <div class="form-group">
+                        <label for="settleAccount">Conta</label>
+                        <select id="settleAccount"></select>
+                    </div>
+                </div>
+                <p class="desc" style="margin:0; font-size:12px;">O lançamento passa a valer nesta data (a data prevista
+                    original fica registrada) e o saldo da conta é atualizado.</p>
+            </div>
+            <div class="modal-foot">
+                <button class="btn btn-ghost" id="settleCancelBtn" type="button">Cancelar</button>
+                <button class="btn btn-primary" id="settleSaveBtn" type="button">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- ============ RECURRING MODAL ============ -->
     <div class="modal-overlay" id="recModalOverlay">
         <div class="modal">
@@ -1160,12 +1364,52 @@
                 </div>
                 <div class="form-row">
                     <div class="form-group">
-                        <label>Todo dia</label>
-                        <input type="number" id="recDay" min="1" max="31" step="1" placeholder="Ex: 5">
+                        <label>Repete</label>
+                        <select id="recFreq">
+                            <option value="monthly">Todo mês</option>
+                            <option value="weekly">Toda semana</option>
+                            <option value="yearly">Todo ano</option>
+                        </select>
                     </div>
                     <div class="form-group">
                         <label>Categoria</label>
                         <select id="recCategory"></select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group hidden-block" id="recWeekdayGroup">
+                        <label>Dia da semana</label>
+                        <select id="recWeekday">
+                            <option value="0">Domingo</option>
+                            <option value="1">Segunda-feira</option>
+                            <option value="2">Terça-feira</option>
+                            <option value="3">Quarta-feira</option>
+                            <option value="4">Quinta-feira</option>
+                            <option value="5">Sexta-feira</option>
+                            <option value="6">Sábado</option>
+                        </select>
+                    </div>
+                    <div class="form-group hidden-block" id="recYearMonthGroup">
+                        <label>Mês</label>
+                        <select id="recYearMonth">
+                            <option value="1">Janeiro</option>
+                            <option value="2">Fevereiro</option>
+                            <option value="3">Março</option>
+                            <option value="4">Abril</option>
+                            <option value="5">Maio</option>
+                            <option value="6">Junho</option>
+                            <option value="7">Julho</option>
+                            <option value="8">Agosto</option>
+                            <option value="9">Setembro</option>
+                            <option value="10">Outubro</option>
+                            <option value="11">Novembro</option>
+                            <option value="12">Dezembro</option>
+                        </select>
+                    </div>
+                    <div class="form-group" id="recDayGroup">
+                        <label>Dia do mês</label>
+                        <input type="number" id="recDay" min="1" max="31" step="1" inputmode="numeric"
+                            placeholder="Ex: 5">
                     </div>
                 </div>
                 <div class="form-group" id="recAccountGroup">
@@ -1205,9 +1449,10 @@
                         <input type="month" id="recEnd">
                     </div>
                 </div>
-                <p class="desc" style="margin:0; font-size:12px;">Os meses a partir do atual nascem como pendentes (a pagar /
-                    a receber) e só entram no saldo quando você dá baixa. Meses anteriores ao atual entram como já
-                    realizados. No cartão, só a partir do mês atual.</p>
+                <p class="desc" style="margin:0; font-size:12px;">Do mês atual em diante os lançamentos nascem como
+                    pendentes (a
+                    pagar / a receber) e só entram no saldo quando você dá baixa. Meses anteriores entram como já
+                    realizados (no semanal, até 6 meses atrás). No cartão, só a partir do mês atual.</p>
             </div>
             <div class="modal-foot">
                 <button class="btn btn-ghost" id="recCancelBtn">Cancelar</button>
@@ -1425,7 +1670,7 @@
         </div>
     </div>
 
-    <div class="toast-stack" id="toastStack"></div>
+    <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
 
     <!-- Firebase SDK -->
     <script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js"></script>
@@ -1439,6 +1684,7 @@
 
     <script src="js/firebase-config.js"></script>
     <script src="js/utils.js"></script>
+    <script src="js/a11y.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/store.js"></script>
     <script src="js/charts.js"></script>
@@ -1446,11 +1692,13 @@
     <script src="js/transactions.js"></script>
     <script src="js/goals.js"></script>
     <script src="js/vault.js"></script>
+    <script src="js/analytics.js"></script>
     <script src="js/accounts.js"></script>
     <script src="js/cards.js"></script>
     <script src="js/recurring.js"></script>
     <script src="js/alerts.js"></script>
     <script src="js/reports.js"></script>
+    <script src="js/ofx.js"></script>
     <script src="js/csv-import.js"></script>
     <script src="js/app.js"></script>
 

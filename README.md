@@ -54,7 +54,7 @@ Webapp financeiro desenvolvido por **GeoCODE Programmer (Geovani Santos)** para 
 ### Frontend
 
 | Camada | Tecnologia |
-|--------|-----------|
+| -------- | ----------- |
 | Marcação | HTML5 semântico |
 | Estilização | CSS3 + Custom Properties (design tokens, tema claro/escuro) |
 | Lógica | JavaScript ES6+ Vanilla |
@@ -65,7 +65,7 @@ Webapp financeiro desenvolvido por **GeoCODE Programmer (Geovani Santos)** para 
 ### Backend / BaaS
 
 | Serviço | Finalidade |
-|---------|-----------|
+| --------- | ----------- |
 | Firebase Authentication | Login e-mail/senha + Google OAuth |
 | Cloud Firestore | Banco NoSQL em tempo real — 6 coleções por usuário |
 | Firebase Security Rules | Isolamento total de dados por `uid` + validação de campos |
@@ -73,7 +73,7 @@ Webapp financeiro desenvolvido por **GeoCODE Programmer (Geovani Santos)** para 
 ### Infraestrutura
 
 | Item | Configuração |
-|------|-------------|
+| ------ | ------------- |
 | Hosting | Vercel |
 | Roteamento | `cleanUrls`, `trailingSlash: false` |
 | Headers de segurança | `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` |
@@ -200,7 +200,7 @@ Parser tolerante para históricos vindos de outras planilhas ou bancos:
 ## 🔒 Segurança — Firestore Rules
 
 | Coleção | Leitura | Escrita | Validações |
-|---------|---------|---------|-----------|
+| --------- | --------- | --------- | ----------- |
 | `users/{uid}` | Apenas o próprio `uid` | Apenas o próprio `uid` | `email is string` |
 | `users/{uid}/transactions/{id}` | Apenas o dono | Apenas o dono | tipo enum · valor > 0 · descrição, data e categoria obrigatórios |
 | `users/{uid}/goals/{id}` | Apenas o dono | Apenas o dono | nome obrigatório · valor alvo > 0 · prazo obrigatório |
@@ -259,7 +259,7 @@ akanni-koinos/
 Todas as configurações estão inline nos arquivos JS (sem `.env`):
 
 | Arquivo | Constante | Finalidade |
-|---------|-----------|-----------|
+| --------- | ----------- | ----------- |
 | `js/firebase-config.js` | `firebaseConfig` | Credenciais do projeto Firebase |
 | `js/firebase-config.js` | `DEFAULT_CATEGORIES` / `DEFAULT_ACCOUNTS` | Categorias e contas padrão de novos usuários |
 
@@ -297,7 +297,7 @@ v1.3.0
 ### Histórico de marcos
 
 | Versão | Marco |
-|--------|-------|
+| -------- | ------- |
 | `v1.0.0` | MVP inicial — login, dashboard, transações com parcelamento, metas, cofre único, alertas, relatórios em PDF, importação de CSV, Firestore Rules |
 | `v1.1.0` | Cofre com histórico dedicado de movimentações, botão de logout visível, instalação como PWA (manifest + service worker), seletor de período estendido |
 | `v1.2.0` | Dropdown unificado do perfil (mês/ano, alertas, logout) para corrigir o layout da topbar no mobile |
@@ -314,12 +314,15 @@ As sugestões abaixo foram derivadas da análise da base de código atual e repr
 ### 🔴 Alta Prioridade
 
 #### `v1.4.0` — Notificações push reais
+
 Os alertas de 80%/100% hoje só são recalculados com o app aberto. Uma Cloud Function agendada (exige plano Blaze) poderia enviar push notifications via Firebase Cloud Messaging quando um limite for atingido, mesmo com o app fechado.
 
 #### `v1.4.0` — Sincronização de edição/exclusão de transações vinculadas
+
 Editar ou excluir pela tela de Transações uma transação vinculada a uma meta ou cofre (`source` preenchido) hoje não atualiza o saldo da meta/cofre de volta. Fechar esse loop — recalculando `currentAmount`/saldo do cofre ao editar a transação de origem — eliminaria essa inconsistência conhecida.
 
 #### `v1.4.1` — Testes de Firestore Rules
+
 Criar uma suíte com `@firebase/rules-unit-testing` cobrindo os casos de borda de cada coleção (transações parceladas, movimentações de cofre sem `vaultId` válido, etc.), garantindo que as regras seguem corretas a cada alteração.
 
 ---
@@ -327,15 +330,19 @@ Criar uma suíte com `@firebase/rules-unit-testing` cobrindo os casos de borda d
 ### 🟡 Média Prioridade
 
 #### `v1.5.0` — Relatórios com período personalizado
+
 Hoje os relatórios cobrem apenas o mês ou o ano selecionado no topo da tela. Permitir escolher um intervalo de datas arbitrário para exportação em PDF ou CSV.
 
 #### `v1.5.0` — Regras de recorrência automática
+
 Lançamento automático de transações recorrentes (aluguel, assinaturas) em uma data fixa do mês, sem precisar recriar manualmente o lançamento — usando o campo `expenseType: 'recurring'` já existente como gatilho.
 
 #### `v1.6.0` — Multi-moeda
+
 O app é fixo em `pt-BR`/BRL. Suporte a moedas adicionais (com taxa de câmbio manual ou via API) ampliaria o uso para quem recebe ou paga em moeda estrangeira.
 
 #### `v1.6.0` — Compartilhamento de cofre/meta entre usuários
+
 Permitir convidar outro usuário (ex: cônjuge) para visualizar ou contribuir com um cofre ou meta específica, via `uid` adicional na subcoleção — hoje o modelo é estritamente de um único usuário por conta.
 
 ---
@@ -343,15 +350,19 @@ Permitir convidar outro usuário (ex: cônjuge) para visualizar ou contribuir co
 ### 🟢 Melhorias e Qualidade de Vida
 
 #### `v1.7.0` — Modo offline mais completo
+
 O Service Worker hoje cobre o app shell; adicionar fila de operações offline (criar transação sem conexão, sincronizar ao reconectar) tornaria o uso em campo mais robusto.
 
 #### `v1.7.0` — Acessibilidade (a11y)
+
 Auditoria com Lighthouse/axe-core, `aria-live` nos alertas e no painel de notificações, foco de teclado consistente ao abrir/fechar modais.
 
 #### `v1.7.1` — Variáveis de configuração em ambiente Vercel
+
 Mover as credenciais do Firebase para variáveis de ambiente Vercel + endpoint mínimo, eliminando a chave exposta diretamente no código-fonte.
 
 #### `v1.8.0` — Exportação/backup completo em JSON
+
 Botão em Configurações para baixar todos os dados do usuário (transações, metas, cofres, orçamentos) em um único arquivo JSON — útil como backup pessoal e para portabilidade.
 
 ---
@@ -359,13 +370,45 @@ Botão em Configurações para baixar todos os dados do usuário (transações, 
 ### 🔵 Longo Prazo / Exploratório
 
 #### `v2.0.0` — App mobile nativo (Capacitor/Cordova)
+
 Empacotar o mesmo código vanilla como app nativo Android/iOS via Capacitor, reaproveitando 100% da base atual e ganhando notificações push nativas.
 
 #### `v2.0.0` — Dashboard de orçamento preditivo
+
 Projeção de saldo futuro com base em transações recorrentes e parcelamentos já cadastrados, alertando com antecedência sobre meses com saldo projetado negativo.
 
 #### `v2.0.0` — Integração com Open Finance (Open Banking Brasil)
+
 Importação automática de extratos bancários via API de Open Finance, eliminando a necessidade de importação manual de CSV para instituições participantes.
+
+---
+
+## 🆕 Novidades (contas, cartões, recorrências, OFX e análises)
+
+- **Contas** com saldo inicial, transferências entre contas e migração automática dos nomes antigos.
+- **Cartões de crédito**: limite, fechamento/vencimento, fatura por mês, parcelas em faturas consecutivas e pagamento da fatura.
+- **Recorrentes** mensais, semanais e anuais; lançamentos pendentes (a pagar / a receber) com **baixa pela data real**; previsão do saldo até o fim do mês.
+- **Importação** de extratos **OFX** (conta e cartão) e CSV, com deduplicação e categoria sugerida pelo histórico.
+- **Análises de gastos**: taxa de poupança, gasto médio por dia, fixo × variável, categorias vs. período anterior e média de 3 meses, dia da semana, forma de pagamento, maiores gastos e destaques em texto.
+- **Paginação por mês**: o app mantém ao vivo só os últimos 12–24 meses + os pendentes; meses antigos são carregados sob demanda e o histórico fechado vira um resumo (`carry`).
+- **Design e acessibilidade**: menu inferior e botão "+" no celular, modais em bandeja, tabelas em cartões, foco visível, contraste AA nos dois temas, leitores de tela e movimento reduzido.
+
+### Como publicar uma atualização
+
+1. Publique o `firestore.rules` (Firebase Console → Firestore → Regras).
+2. Suba os arquivos (a pasta `js/` ganhou `accounts.js`, `cards.js`, `recurring.js`, `ofx.js`, `analytics.js` e `a11y.js`).
+3. Na primeira abertura o app migra as contas antigas e monta o resumo do histórico (aparece um aviso por alguns segundos). Depois disso as aberturas são rápidas.
+
+### Modelo de dados (resumo)
+
+| Coleção | Conteúdo |
+| --- | --- |
+| `transactions` | lançamentos; `accountId`, `cardId`+`invoiceMonth`, `status` (`paid`/`pending`), `source` (transferência, meta, cofre, fatura), `recurringId`+`recurringKey`, `importId` |
+| `accounts` / `cards` | contas e cartões (`ofxIds` guarda o vínculo com o número do banco) |
+| `recurring` | regras (`frequency`: monthly/weekly/yearly) |
+| `carry` | resumo do histórico fechado: `AAAA-MM` (saldo líquido por conta), `_counts`, `_meta` |
+
+Todo write em `transactions` passa por `Store._batch()`, que mantém o `carry` coerente quando a data é antiga.
 
 ---
 
@@ -374,7 +417,7 @@ Importação automática de extratos bancários via API de Open Finance, elimina
 <div align="center">
 
 | | |
-|--|--|
+| -- | -- |
 | **Desenvolvimento** | Geovani Santos — GeoCODE Programmer |
 | **Portfólio** | [eusougeovani.vercel.app](https://eusougeovani.vercel.app) |
 | **Suporte técnico** | (79) 9 8866-3905 |

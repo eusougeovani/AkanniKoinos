@@ -16,6 +16,8 @@ const Store = {
         accounts: [],       // contas: bancos, carteiras, investimentos (saldo inicial + lançamentos)
         cards: [],          // cartões de crédito (fechamento, vencimento, limite)
         recurring: [],      // regras de recorrência (salário, aluguel, assinaturas…)
+        // Histórico fechado: saldos de meses antigos resumidos (coleção `carry`) — ver "Janela de dados"
+        carry: { ready: false, through: null, months: {}, counts: { acc: {}, card: {} } },
         goals: [],
         budgets: [],
         vaults: [],          // cofres nomeados (sem meta/prazo obrigatórios)
@@ -26,14 +28,23 @@ const Store = {
     _subscribers: [],
     _unsubs: [],
     _loaded: {},
+    _txParts: { live: [], pending: [], extra: {} },
+    _ranges: {},
+    _focusArgs: {},
 
     subscribe(fn) {
         this._subscribers.push(fn);
         return () => { this._subscribers = this._subscribers.filter(f => f !== fn); };
     },
 
+    // Vários listeners disparam quase juntos: junta tudo numa única renderização
     notify() {
-        this._subscribers.forEach(fn => fn(this.state));
+        if (this._notifyQueued) return;
+        this._notifyQueued = true;
+        Promise.resolve().then(() => {
+            this._notifyQueued = false;
+            this._subscribers.forEach(fn => fn(this.state));
+        });
     },
 
     init(uid) {
@@ -46,7 +57,8 @@ const Store = {
                 this.state.profile = {
                     name: d.name || '',
                     email: d.email || '',
-                    theme: d.theme === 'light' ? 'light' : 'dark',
+                    // sem escolha salva (null): o app segue o tema do aparelho
+                    theme: d.theme === 'light' ? 'light' : d.theme === 'dark' ? 'dark' : null,
                     categories: d.categories && d.categories.length ? d.categories : DEFAULT_CATEGORIES,
                     // lista de nomes antiga (texto) das Configurações — só serve para a migração única para `accounts`
                     rawAccounts: Array.isArray(d.accounts) ? d.accounts : [],
@@ -54,24 +66,42 @@ const Store = {
                 };
                 this.notify();
                 this._maybeMigrateAccounts();
+                this._maybeMaintainCarry();
             }
         }));
 
+        // Resumo dos meses fechados (pequeno: 1 doc por mês). Com includeMetadataChanges para saber
+        // quando o servidor confirmou que NÃO existe resumo (usuário novo) antes de construí-lo.
         this._unsubs.push(
-            userRef.collection('transactions').orderBy('date', 'desc')
-                .onSnapshot((snap) => {
-                    this.state.transactions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            userRef.collection('carry')
+                .onSnapshot({ includeMetadataChanges: true }, (snap) => {
+                    let meta = null, counts = {};
+                    const months = {};
+                    snap.docs.forEach(d => {
+                        if (d.id === '_meta') meta = d.data();
+                        else if (d.id === '_counts') counts = d.data();
+                        else months[d.id] = d.data().byAccount || {};
+                    });
+                    this.state.carry = {
+                        ready: !!(meta && meta.through),
+                        through: meta && meta.through ? meta.through : null,
+                        months,
+                        counts: { acc: counts.acc || {}, card: counts.card || {} },
+                    };
+                    if (!snap.metadata.fromCache) this._carryServerSeen = true;
+                    this._startTxListeners();
                     this.notify();
-                    this._loaded.tx = true;
-                    this._maybeGenerateRecurring();
-                }, (err) => console.error('transactions listener error', err))
+                    this._maybeMaintainCarry();
+                }, (err) => console.error('carry listener error', err))
         );
 
         this._unsubs.push(
             userRef.collection('accounts').orderBy('createdAt', 'asc')
                 .onSnapshot((snap) => {
                     this.state.accounts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    this._loaded.accounts = true;
                     this.notify();
+                    this._maybeMaintainCarry();
                 }, (err) => console.error('accounts listener error', err))
         );
 
@@ -129,6 +159,11 @@ const Store = {
     teardown() {
         this._unsubs.forEach(u => u());
         this._unsubs = [];
+        if (this._liveUnsub) this._liveUnsub();
+        if (this._pendingUnsub) this._pendingUnsub();
+        Object.values(this._ranges).forEach(r => r.unsub && r.unsub());
+        this._liveUnsub = this._pendingUnsub = null;
+        this._ranges = {};
     },
 
     userRef() { return db.collection('users').doc(this.uid); },
@@ -152,6 +187,269 @@ const Store = {
     // Pendente (a pagar / a receber) ainda não movimentou dinheiro: fica fora do saldo e entra na previsão.
     cash(list) {
         return list.filter(t => !t.cardId && t.status !== 'pending');
+    },
+
+    // =====================================================================================
+    // Janela de dados (paginação por mês) + resumo do histórico fechado ("carry")
+    //
+    // O app não baixa mais todas as transações. Ele mantém ao vivo só os lançamentos com
+    // data > `through` (31/12 de dois anos atrás = 12 a 24 meses) e os PENDENTES de qualquer data
+    // (a pagar/receber e compras de cartão em aberto). O que é mais antigo vira um resumo por mês
+    // (`carry/AAAA-MM`: saldo líquido realizado por conta) e contadores (`carry/_counts`).
+    // Meses antigos são carregados sob demanda (focusPeriod / focusRange). Toda escrita em
+    // transações passa por _batch(), que mantém o resumo coerente quando mexe em datas antigas.
+    // =====================================================================================
+    desiredThrough() {
+        return `${Number(todayISO().slice(0, 4)) - 2}-12-31`;
+    },
+    activeThrough() {
+        return this.state.carry.ready ? this.state.carry.through : this.desiredThrough();
+    },
+    liveTx() {
+        const th = this.activeThrough();
+        return this.state.transactions.filter(t => t.date && t.date > th);
+    },
+    carryNetFor(key) {
+        let s = 0;
+        Object.values(this.state.carry.months).forEach(m => { if (m[key]) s += m[key]; });
+        return s;
+    },
+    carryNetTotal() {
+        let s = 0;
+        Object.values(this.state.carry.months).forEach(m => Object.values(m).forEach(v => { s += v; }));
+        return s;
+    },
+    // Dinheiro realizado em todas as contas hoje (saldo inicial + histórico fechado + janela ao vivo)
+    cashBalance() {
+        const live = this.cash(this.liveTx()).reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
+        return Math.round((this.initialTotal() + this.carryNetTotal() + live) * 100) / 100;
+    },
+    // Movimento líquido de caixa de um mês (AAAA-MM): do resumo se fechado, dos lançamentos se aberto
+    cashNetForMonth(ym) {
+        const th = this.activeThrough();
+        if (ym <= th.slice(0, 7)) {
+            const m = this.state.carry.months[ym] || {};
+            return Object.values(m).reduce((s, v) => s + v, 0);
+        }
+        const [y, m0] = ym.split('-').map(Number);
+        return this.cash(this.transactionsForMonth(y, m0 - 1)).reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
+    },
+    // Saldo de caixa no início do mês `ym`
+    cashBalanceBefore(ym) {
+        let s = this.initialTotal();
+        Object.entries(this.state.carry.months).forEach(([k, m]) => {
+            if (k < ym) Object.values(m).forEach(v => { s += v; });
+        });
+        const start = `${ym}-01`;
+        this.cash(this.liveTx().filter(t => t.date < start)).forEach(t => { s += t.type === 'income' ? t.amount : -t.amount; });
+        return s;
+    },
+
+    // --- listeners ao vivo -----------------------------------------------------------
+    _rebuildTransactions() {
+        const map = new Map();
+        const p = this._txParts;
+        // extras e pendentes primeiro; a janela ao vivo vence em caso de id repetido
+        [].concat(p.pending, ...Object.values(p.extra), p.live).forEach(t => map.set(t.id, t));
+        this.state.transactions = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        this.notify();
+    },
+    _startTxListeners() {
+        const through = this.activeThrough();
+        const col = this.userRef().collection('transactions');
+        if (this._liveThrough !== through) {
+            if (this._liveUnsub) this._liveUnsub();
+            this._liveThrough = through;
+            this._liveUnsub = col.where('date', '>', through).orderBy('date', 'desc')
+                .onSnapshot((snap) => {
+                    this._txParts.live = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    this._loaded.tx = true;
+                    this._rebuildTransactions();
+                    this._maybeGenerateRecurring();
+                }, (err) => console.error('transactions listener error', err));
+            // o limite mudou (virada de ano): refaz os períodos antigos que estavam abertos
+            Object.entries(this._focusArgs).forEach(([name, a]) => this.focusRange(name, a.start, a.end));
+        }
+        if (!this._pendingUnsub) {
+            this._pendingUnsub = col.where('status', '==', 'pending')
+                .onSnapshot((snap) => {
+                    this._txParts.pending = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    this._rebuildTransactions();
+                }, (err) => console.error('pending listener error', err));
+        }
+    },
+
+    // Carrega (ao vivo) um período mais antigo que a janela. name = 'period' | 'cards' …
+    focusRange(name, start, end) {
+        if (start) this._focusArgs[name] = { start, end }; else delete this._focusArgs[name];
+        const through = this.activeThrough();
+        const cur = this._ranges[name];
+        if (!start || start > through) {
+            if (cur) {
+                cur.unsub();
+                delete this._ranges[name];
+                delete this._txParts.extra[name];
+                this._rebuildTransactions();
+            }
+            return;
+        }
+        const e = end && end < through ? end : through;
+        if (cur && cur.start === start && cur.end === e) return;
+        if (cur) cur.unsub();
+        const entry = { start, end: e, loading: true, unsub: () => { } };
+        this._ranges[name] = entry;
+        entry.unsub = this.userRef().collection('transactions')
+            .where('date', '>=', start).where('date', '<=', e)
+            .onSnapshot((snap) => {
+                entry.loading = false;
+                this._txParts.extra[name] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                this._rebuildTransactions();
+            }, (err) => { entry.loading = false; console.error('range listener error', err); });
+    },
+    // O período escolhido precisa de: ano anterior (comparativo) até o fim do ano selecionado
+    focusPeriod(year) {
+        this.focusRange('period', `${year - 1}-01-01`, `${year}-12-31`);
+    },
+    isLoadingRange() {
+        return Object.values(this._ranges).some(r => r.loading);
+    },
+    // Lançamentos de um intervalo qualquer, buscando no servidor a parte fechada (relatórios, importação)
+    async rangeTransactions(start, end) {
+        const through = this.activeThrough();
+        const live = this.state.transactions.filter(t => t.date > through && t.date >= start && t.date <= end);
+        if (start > through) return live;
+        const closedEnd = end < through ? end : through;
+        const snap = await this.userRef().collection('transactions')
+            .where('date', '>=', start).where('date', '<=', closedEnd).get();
+        return live.concat(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    },
+
+    // --- histórico fechado: deltas e manutenção ------------------------------------------
+    _closedParts(t) {
+        const parts = { net: null, accId: null, cardId: null };
+        if (t.cardId) { parts.cardId = t.cardId; return parts; }
+        const id = this.accountIdOf(t);
+        parts.accId = id;
+        if (t.status !== 'pending') parts.net = { key: id || '__none', value: t.type === 'income' ? t.amount : -t.amount };
+        return parts;
+    },
+    _accumulateClosed(acc, t, sign, through) {
+        if (!t || !t.date) return;
+        if (t.date > (through || this.activeThrough())) return;
+        const ym = t.date.slice(0, 7);
+        const p = this._closedParts(t);
+        if (p.net) {
+            const m = acc.months[ym] || (acc.months[ym] = {});
+            m[p.net.key] = (m[p.net.key] || 0) + sign * p.net.value;
+        }
+        if (p.accId) acc.acc[p.accId] = (acc.acc[p.accId] || 0) + sign;
+        if (p.cardId) acc.card[p.cardId] = (acc.card[p.cardId] || 0) + sign;
+    },
+    _carryRef(id) { return this.userRef().collection('carry').doc(id); },
+    _round(obj) {
+        const o = {};
+        Object.entries(obj).forEach(([k, v]) => { o[k] = Math.round(v * 100) / 100; });
+        return o;
+    },
+    // Aplica os deltas acumulados (incrementos atômicos) em `target` (batch ou transação)
+    _emitClosed(target, acc) {
+        const inc = (v) => firebase.firestore.FieldValue.increment(v);
+        Object.entries(acc.months).forEach(([ym, keys]) => {
+            const by = {};
+            Object.entries(keys).forEach(([k, v]) => { const r = Math.round(v * 100) / 100; if (Math.abs(r) > 0.001) by[k] = inc(r); });
+            if (Object.keys(by).length) target.set(this._carryRef(ym), { byAccount: by }, { merge: true });
+        });
+        const counts = {};
+        ['acc', 'card'].forEach(g => {
+            const m = {};
+            Object.entries(acc[g]).forEach(([k, v]) => { if (v) m[k] = inc(v); });
+            if (Object.keys(m).length) counts[g] = m;
+        });
+        if (Object.keys(counts).length) target.set(this._carryRef('_counts'), counts, { merge: true });
+    },
+    _emitClosedFor(target, docs) {
+        const acc = { months: {}, acc: {}, card: {} };
+        docs.forEach(t => this._accumulateClosed(acc, t, +1));
+        this._emitClosed(target, acc);
+    },
+    // Wrapper de batch: tudo que escreve em transactions/ passa por aqui. Para cada transação
+    // tocada com data fechada (<= through), soma o delta (depois − antes) no resumo, no MESMO commit.
+    _batch(opts = {}) {
+        const store = this;
+        const real = db.batch();
+        const txOps = [];
+        const isTx = (ref) => !opts.skipCarry && /\/transactions\/[^/]+$/.test(ref.path);
+        const idOf = (ref) => ref.path.split('/').pop();
+        return {
+            set(ref, data, o) { if (isTx(ref)) txOps.push({ kind: 'set', id: idOf(ref), data }); real.set(ref, data, o); return this; },
+            update(ref, patch) { if (isTx(ref)) txOps.push({ kind: 'update', id: idOf(ref), patch }); real.update(ref, patch); return this; },
+            delete(ref) { if (isTx(ref)) txOps.push({ kind: 'delete', id: idOf(ref) }); real.delete(ref); return this; },
+            async commit() {
+                if (txOps.length) {
+                    const byId = new Map(store.state.transactions.map(t => [t.id, t]));
+                    const acc = { months: {}, acc: {}, card: {} };
+                    txOps.forEach(op => {
+                        const before = byId.get(op.id) || null;
+                        let after = null;
+                        if (op.kind === 'set') after = op.data;
+                        else if (op.kind === 'update') {
+                            if (!before) { console.warn('Resumo: atualização de lançamento não carregado', op.id); return; }
+                            after = { ...before, ...op.patch };
+                        }
+                        store._accumulateClosed(acc, before, -1);
+                        store._accumulateClosed(acc, after, +1);
+                    });
+                    store._emitClosed(real, acc);
+                }
+                await real.commit();
+            },
+        };
+    },
+
+    // Constrói/avança o resumo quando o servidor já confirmou o estado do `carry`
+    _maybeMaintainCarry() {
+        if (this._carryBusy || !this._carryServerSeen) return;
+        if (!this.state.profile.accountsMigrated || !this._loaded.accounts) return;
+        const c = this.state.carry;
+        const want = this.desiredThrough();
+        if (c.ready && c.through >= want) return;
+        this._carryBusy = true;
+        (c.ready ? this._advanceCarry(c.through, want) : this._buildCarry(want))
+            .catch(err => console.warn('Resumo do histórico adiado:', err))
+            .finally(() => { this._carryBusy = false; });
+    },
+    // Primeira vez: lê UMA vez todo o histórico antigo e grava o resumo (atômico, meta por último)
+    async _buildCarry(through) {
+        const snap = await this.userRef().collection('transactions').where('date', '<=', through).get({ source: 'server' });
+        const acc = { months: {}, acc: {}, card: {} };
+        snap.docs.forEach(d => this._accumulateClosed(acc, { id: d.id, ...d.data() }, +1, through));
+        const writes = [];
+        Object.keys(this.state.carry.months).forEach(ym => { if (!acc.months[ym]) writes.push((b) => b.delete(this._carryRef(ym))); });
+        Object.entries(acc.months).forEach(([ym, keys]) => writes.push((b) => b.set(this._carryRef(ym), { byAccount: this._round(keys) })));
+        writes.push((b) => b.set(this._carryRef('_counts'), { acc: acc.acc, card: acc.card }));
+        for (let i = 0; i < writes.length; i += 400) {
+            const batch = db.batch();
+            writes.slice(i, i + 400).forEach(w => w(batch));
+            await batch.commit();
+        }
+        const meta = db.batch();
+        meta.set(this._carryRef('_meta'), { through, builtAt: this.ts() });
+        await meta.commit();
+    },
+    // Virada de ano: dobra no resumo os meses que saíram da janela (leitura única, escrita atômica)
+    async _advanceCarry(oldThrough, newThrough) {
+        const snap = await this.userRef().collection('transactions')
+            .where('date', '>', oldThrough).where('date', '<=', newThrough).get({ source: 'server' });
+        const acc = { months: {}, acc: {}, card: {} };
+        snap.docs.forEach(d => this._accumulateClosed(acc, { id: d.id, ...d.data() }, +1, newThrough));
+        const cur = this.state.carry;
+        const counts = { acc: { ...cur.counts.acc }, card: { ...cur.counts.card } };
+        ['acc', 'card'].forEach(g => Object.entries(acc[g]).forEach(([k, v]) => { counts[g][k] = (counts[g][k] || 0) + v; }));
+        const batch = db.batch();
+        Object.entries(acc.months).forEach(([ym, keys]) => batch.set(this._carryRef(ym), { byAccount: this._round(keys) }));
+        batch.set(this._carryRef('_counts'), counts);
+        batch.set(this._carryRef('_meta'), { through: newThrough, builtAt: this.ts() });
+        await batch.commit();
     },
 
     // ---- Contas: consulta -----------------------------------------------------
@@ -194,9 +492,10 @@ const Store = {
     // Saldo de cada conta = saldo inicial + receitas − despesas (inclui transferências e aportes vinculados)
     accountBalances() {
         const bal = {};
-        this.state.accounts.forEach(a => { bal[a.id] = Number(a.initialBalance) || 0; });
-        let unassigned = 0;
-        this.state.transactions.forEach(t => {
+        // saldo = inicial + resumo dos meses fechados + lançamentos da janela de dados
+        this.state.accounts.forEach(a => { bal[a.id] = (Number(a.initialBalance) || 0) + this.carryNetFor(a.id); });
+        let unassigned = this.carryNetFor('__none');
+        this.liveTx().forEach(t => {
             if (t.cardId || t.status === 'pending') return; // cartão: só quando a fatura é paga; pendente: só quando for baixado
             const v = t.type === 'income' ? t.amount : -t.amount;
             const id = this.accountIdOf(t);
@@ -209,7 +508,7 @@ const Store = {
         };
     },
     accountTxCount(id) {
-        return this.state.transactions.filter(t => this.accountIdOf(t) === id).length;
+        return this.liveTx().filter(t => this.accountIdOf(t) === id).length + (this.state.carry.counts.acc[id] || 0);
     },
 
     // ---- Transações -----------------------------------------------------------
@@ -222,7 +521,7 @@ const Store = {
         const firstInvoice = card ? this.invoiceMonthFor(card, tx.date) : null;
 
         if (tx.type === 'expense' && tx.installments && tx.installments.total > 1) {
-            const batch = db.batch();
+            const batch = this._batch();
             const groupId = uid();
             // Divide em centavos: a diferença do arredondamento vai para a 1ª parcela (soma sempre fecha)
             const totalCents = Math.round(tx.amount * 100);
@@ -247,12 +546,14 @@ const Store = {
             }
             await batch.commit();
         } else {
-            await col.add({
+            const single = this._batch();
+            single.set(col.doc(), {
                 ...tx,
                 invoiceMonth: firstInvoice,
                 installments: null,
                 createdAt: this.ts(),
             });
+            await single.commit();
         }
     },
 
@@ -273,19 +574,21 @@ const Store = {
             patch.cardId = null;
             patch.invoiceMonth = null;
         }
-        await this.userRef().collection('transactions').doc(id).update(patch);
+        const upd = this._batch();
+        upd.update(this.userRef().collection('transactions').doc(id), patch);
+        await upd.commit();
     },
 
     // Excluir uma transação vinculada também desfaz o efeito na meta/cofre (mantém tudo consistente)
     async deleteTransaction(id) {
         const tx = this.state.transactions.find(t => t.id === id);
-        const batch = db.batch();
+        const batch = this._batch();
         batch.delete(this.userRef().collection('transactions').doc(id));
 
         // Ocorrência de uma recorrência: lembra do mês excluído para não recriá-la
         if (tx && tx.recurringId && this.state.recurring.some(r => r.id === tx.recurringId)) {
             batch.update(this.userRef().collection('recurring').doc(tx.recurringId), {
-                skippedMonths: firebase.firestore.FieldValue.arrayUnion(tx.recurringMonth),
+                skippedMonths: firebase.firestore.FieldValue.arrayUnion(this._occKey(tx)),
             });
         }
 
@@ -326,7 +629,7 @@ const Store = {
     // ---- Metas ------------------------------------------------------------
     async addGoal(goal) {
         const goalRef = this.userRef().collection('goals').doc();
-        const batch = db.batch();
+        const batch = this._batch();
         batch.set(goalRef, {
             name: goal.name,
             targetAmount: goal.targetAmount,
@@ -369,7 +672,7 @@ const Store = {
 
         const goalRef = this.userRef().collection('goals').doc(goalId);
         const txRef = this.userRef().collection('transactions').doc();
-        const batch = db.batch();
+        const batch = this._batch();
 
         const delta = type === 'deposit' ? amount : -amount;
         batch.update(goalRef, { currentAmount: firebase.firestore.FieldValue.increment(delta) });
@@ -426,7 +729,7 @@ const Store = {
         });
         // Lotes de até 400 operações (limite do Firestore é 500); o cofre em si é apagado por último
         for (let i = 0; i < refs.length; i += 400) {
-            const batch = db.batch();
+            const batch = this._batch();
             refs.slice(i, i + 400).forEach(r => batch.delete(r));
             await batch.commit();
         }
@@ -454,7 +757,7 @@ const Store = {
 
         const movRef = this.userRef().collection('vaultMovements').doc();
         const txRef = this.userRef().collection('transactions').doc();
-        const batch = db.batch();
+        const batch = this._batch();
 
         batch.set(txRef, {
             type: mv.type === 'deposit' ? 'expense' : 'income',
@@ -483,7 +786,7 @@ const Store = {
     async updateVaultMovement(id, mv) {
         const existing = this.state.vaultMovements.find(m => m.id === id);
         const vault = this.state.vaults.find(v => v.id === (existing && existing.vaultId));
-        const batch = db.batch();
+        const batch = this._batch();
         const movRef = this.userRef().collection('vaultMovements').doc(id);
         batch.update(movRef, { type: mv.type, amount: mv.amount, date: mv.date, note: mv.note || '', accountId: mv.accountId || null });
 
@@ -504,7 +807,7 @@ const Store = {
 
     async deleteVaultMovement(id) {
         const existing = this.state.vaultMovements.find(m => m.id === id);
-        const batch = db.batch();
+        const batch = this._batch();
         batch.delete(this.userRef().collection('vaultMovements').doc(id));
         if (existing && existing.txId) {
             batch.delete(this.userRef().collection('transactions').doc(existing.txId));
@@ -558,7 +861,7 @@ const Store = {
             if (id) map[k] = id; else toCreate.push({ k, name });
         });
         if (toCreate.length) {
-            const batch = db.batch();
+            const batch = this._batch();
             toCreate.forEach(({ k, name }) => {
                 const ref = this.userRef().collection('accounts').doc();
                 batch.set(ref, { name, type: 'checking', initialBalance: 0, archived: false, createdAt: this.ts() });
@@ -597,7 +900,7 @@ const Store = {
             account: null,
             createdAt: this.ts(),
         };
-        const batch = db.batch();
+        const batch = this._batch();
         batch.set(outRef, { ...base, type: 'expense', description: `Transferência para ${to.name}${extra}`, accountId: fromId, source: { type: 'transfer', id: tid, role: 'out' } });
         batch.set(inRef, { ...base, type: 'income', description: `Transferência de ${from.name}${extra}`, accountId: toId, source: { type: 'transfer', id: tid, role: 'in' } });
         await batch.commit();
@@ -660,7 +963,7 @@ const Store = {
         ops.push((b) => b.update(userRef, { accountsMigrated: true }));
 
         for (let i = 0; i < ops.length; i += 400) {
-            const batch = db.batch();
+            const batch = this._batch({ skipCarry: true });   // o resumo só é construído depois da migração
             ops.slice(i, i + 400).forEach(fn => fn(batch));
             await batch.commit();
         }
@@ -732,7 +1035,7 @@ const Store = {
         return Math.round(this.state.cards.reduce((s, c) => s + this.cardUsed(c.id), 0) * 100) / 100;
     },
     cardTxCount(cardId) {
-        return this.state.transactions.filter(t => t.cardId === cardId).length;
+        return this.liveTx().filter(t => t.cardId === cardId).length + (this.state.carry.counts.card[cardId] || 0);
     },
     cardOptionsHtml(selectedId = '', emptyLabel = 'Selecione o cartão') {
         const opts = this.state.cards
@@ -784,7 +1087,7 @@ const Store = {
         if (s.due <= 0.004) throw new Error('Esta fatura não tem valor a pagar.');
 
         const col = this.userRef().collection('transactions');
-        const batch = db.batch();
+        const batch = this._batch();
         batch.set(col.doc(), {
             type: 'expense',
             description: `Fatura ${card.name} — ${ym.slice(5)}/${ym.slice(0, 4)}`,
@@ -808,19 +1111,68 @@ const Store = {
     // Uma regra mensal gera, por mês, um lançamento comum (id fixo `rec_<regra>_<AAAA-MM>`, marcado com
     // recurringId/recurringMonth). Meses já passados nascem como realizados; o mês atual e os próximos,
     // como PENDENTES (a pagar / a receber) até você dar baixa. Excluir uma ocorrência a "pula" para sempre.
-    RECURRING_AHEAD: 2,      // meses futuros já lançados
-    RECURRING_BACKFILL: 60,  // limite de meses para trás ao criar uma regra com início antigo
+    RECURRING_AHEAD: 2,            // meses futuros já lançados (como pendentes)
+    RECURRING_BACKFILL: 60,        // limite de meses para trás (mensal/anual) ao criar uma regra com início antigo
+    RECURRING_BACKFILL_WEEKLY: 6,  // semanal gera muito mais lançamentos: volta no máximo 6 meses
+    FREQUENCIES: ['monthly', 'weekly', 'yearly'],
 
     _recurringLastDay(y, m0) { return new Date(y, m0 + 1, 0).getDate(); },
+    _freq(rule) { return rule.frequency || 'monthly'; },
+    // Chave única da ocorrência dentro da regra: mensal AAAA-MM · semanal AAAA-MM-DD · anual AAAA
+    _occKey(t) { return t.recurringKey || t.recurringMonth; },
+
+    _iso(ms) { return new Date(ms).toISOString().slice(0, 10); },
+    _utc(iso) { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); },
+
+    // Data real da ocorrência `key` da regra (dia 31 em mês curto cai no último dia; 29/02 vira 28/02)
+    _dateOf(rule, key) {
+        const f = this._freq(rule);
+        if (f === 'weekly') return key;
+        const clampDay = (y, m0) => String(Math.min(rule.dayOfMonth, this._recurringLastDay(y, m0))).padStart(2, '0');
+        if (f === 'yearly') {
+            const y = Number(key);
+            const m0 = (rule.yearMonth || 1) - 1;
+            return `${key}-${String(m0 + 1).padStart(2, '0')}-${clampDay(y, m0)}`;
+        }
+        const [y, m] = key.split('-').map(Number);
+        return `${key}-${clampDay(y, m - 1)}`;
+    },
+
+    // Ocorrências da regra com data entre `from` e `to` (inclusive)
+    _ruleOccurrences(rule, from, to) {
+        const f = this._freq(rule);
+        const out = [];
+        if (f === 'weekly') {
+            let ms = this._utc(from);
+            const shift = (rule.weekday - new Date(ms).getUTCDay() + 7) % 7;
+            ms += shift * 86400000;
+            for (; this._iso(ms) <= to; ms += 7 * 86400000) out.push({ key: this._iso(ms), date: this._iso(ms) });
+        } else if (f === 'yearly') {
+            for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) {
+                const date = this._dateOf(rule, String(y));
+                if (date >= from && date <= to) out.push({ key: String(y), date });
+            }
+        } else {
+            for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = this.addMonths(ym, 1)) {
+                const date = this._dateOf(rule, ym);
+                if (date >= from && date <= to) out.push({ key: ym, date });
+            }
+        }
+        return out;
+    },
 
     _normalizeRecurring(d) {
         const expense = d.type === 'expense';
+        const f = this.FREQUENCIES.includes(d.frequency) ? d.frequency : 'monthly';
         return {
             type: d.type,
             description: String(d.description || '').trim(),
             amount: Math.round(Number(d.amount) * 100) / 100,
             category: d.category,
-            dayOfMonth: Number(d.dayOfMonth),
+            frequency: f,
+            dayOfMonth: f === 'weekly' ? null : Number(d.dayOfMonth),
+            weekday: f === 'weekly' ? Number(d.weekday) : null,
+            yearMonth: f === 'yearly' ? Number(d.yearMonth) : null,
             startMonth: d.startMonth,
             endMonth: d.endMonth || null,
             cardId: expense && d.cardId ? d.cardId : null,
@@ -834,37 +1186,40 @@ const Store = {
         if (!['income', 'expense'].includes(d.type)) throw new Error('Escolha receita ou despesa.');
         if (!d.description) throw new Error('Informe a descrição.');
         if (!(d.amount > 0)) throw new Error('Informe um valor maior que zero.');
-        if (!Number.isInteger(d.dayOfMonth) || d.dayOfMonth < 1 || d.dayOfMonth > 31) throw new Error('O dia do mês deve estar entre 1 e 31.');
+        if (d.frequency === 'weekly') {
+            if (!Number.isInteger(d.weekday) || d.weekday < 0 || d.weekday > 6) throw new Error('Escolha o dia da semana.');
+        } else {
+            if (!Number.isInteger(d.dayOfMonth) || d.dayOfMonth < 1 || d.dayOfMonth > 31) throw new Error('O dia do mês deve estar entre 1 e 31.');
+            if (d.frequency === 'yearly' && (!Number.isInteger(d.yearMonth) || d.yearMonth < 1 || d.yearMonth > 12)) throw new Error('Escolha o mês do ano.');
+        }
         if (!d.category) throw new Error('Escolha a categoria.');
         if (!/^\d{4}-\d{2}$/.test(d.startMonth || '')) throw new Error('Informe o mês de início.');
         if (d.endMonth && (!/^\d{4}-\d{2}$/.test(d.endMonth) || d.endMonth < d.startMonth)) throw new Error('O mês final deve ser igual ou posterior ao inicial.');
         if (d.cardId && !this.cardById(d.cardId)) throw new Error('Cartão não encontrado.');
     },
 
-    _buildOccurrence(rule, ym, todayYm) {
-        const [y, m] = ym.split('-').map(Number);
-        const day = Math.min(rule.dayOfMonth, this._recurringLastDay(y, m - 1));
-        const date = `${ym}-${String(day).padStart(2, '0')}`;
+    _buildOccurrence(rule, occ, todayYm) {
         const card = rule.cardId ? this.cardById(rule.cardId) : null;
         return {
-            ref: this.userRef().collection('transactions').doc(`rec_${rule.id}_${ym}`),
+            ref: this.userRef().collection('transactions').doc(`rec_${rule.id}_${occ.key}`),
             data: {
                 type: rule.type,
                 description: rule.description,
                 amount: rule.amount,
-                date,
+                date: occ.date,
                 category: rule.category,
                 expenseType: rule.expenseType || null,
                 paymentMethod: rule.paymentMethod || null,
                 account: null,
                 accountId: card ? null : (rule.accountId || null),
                 cardId: card ? card.id : null,
-                invoiceMonth: card ? this.invoiceMonthFor(card, date) : null,
+                invoiceMonth: card ? this.invoiceMonthFor(card, occ.date) : null,
                 // cartão: sempre pendente (vira pago quando a fatura é paga); demais: passado = realizado
-                status: card ? 'pending' : (ym < todayYm ? 'paid' : 'pending'),
+                status: card ? 'pending' : (occ.date.slice(0, 7) < todayYm ? 'paid' : 'pending'),
                 installments: null,
                 recurringId: rule.id,
-                recurringMonth: ym,
+                recurringKey: occ.key,
+                recurringMonth: occ.date.slice(0, 7),
                 createdAt: this.ts(),
             },
         };
@@ -884,29 +1239,46 @@ const Store = {
         let created = 0;
         try {
             const todayYm = todayISO().slice(0, 7);
-            const last = this.addMonths(todayYm, this.RECURRING_AHEAD);
-            const earliest = this.addMonths(todayYm, -this.RECURRING_BACKFILL);
-            const existing = new Set(this.state.transactions.filter(t => t.recurringId).map(t => `${t.recurringId}|${t.recurringMonth}`));
+            const lastYm = this.addMonths(todayYm, this.RECURRING_AHEAD);
+            const [ly, lm] = lastYm.split('-').map(Number);
+            const horizon = `${lastYm}-${String(this._recurringLastDay(ly, lm - 1)).padStart(2, '0')}`;
+            const existing = new Set(this.state.transactions.filter(t => t.recurringId).map(t => `${t.recurringId}|${this._occKey(t)}`));
             const jobs = [];
             this.state.recurring.forEach(rule => {
                 if (!rule.active) return;
                 if (rule.cardId && !this.cardById(rule.cardId)) return;
                 const skipped = new Set(rule.skippedMonths || []);
-                // cartão: sem retroativo (compra antiga no cartão exigiria fatura já fechada)
-                let from = rule.cardId && rule.startMonth < todayYm ? todayYm : rule.startMonth;
+                const back = this._freq(rule) === 'weekly' ? this.RECURRING_BACKFILL_WEEKLY : this.RECURRING_BACKFILL;
+                let from = `${rule.startMonth}-01`;
+                const earliest = `${this.addMonths(todayYm, -back)}-01`;
                 if (from < earliest) from = earliest;
-                const to = rule.endMonth && rule.endMonth < last ? rule.endMonth : last;
-                for (let ym = from; ym <= to; ym = this.addMonths(ym, 1)) {
-                    if (skipped.has(ym) || existing.has(`${rule.id}|${ym}`)) continue;
-                    jobs.push(this._buildOccurrence(rule, ym, todayYm));
+                // cartão: sem retroativo (compra antiga no cartão exigiria fatura já fechada)
+                if (rule.cardId && from < `${todayYm}-01`) from = `${todayYm}-01`;
+                let to = horizon;
+                if (rule.endMonth) {
+                    const [ey, em] = rule.endMonth.split('-').map(Number);
+                    const endDay = `${rule.endMonth}-${String(this._recurringLastDay(ey, em - 1)).padStart(2, '0')}`;
+                    if (endDay < to) to = endDay;
                 }
-            });
-            for (const job of jobs) {
-                await db.runTransaction(async (tr) => {
-                    const snap = await tr.get(job.ref);
-                    if (!snap.exists) { tr.set(job.ref, job.data); created++; }
+                this._ruleOccurrences(rule, from, to).forEach(occ => {
+                    if (skipped.has(occ.key) || existing.has(`${rule.id}|${occ.key}`)) return;
+                    jobs.push(this._buildOccurrence(rule, occ, todayYm));
                 });
-            }
+            });
+            const run = async (job) => {
+                let made = false;
+                await db.runTransaction(async (tr) => {
+                    made = false;
+                    const snap = await tr.get(job.ref);
+                    if (!snap.exists) {
+                        tr.set(job.ref, job.data);
+                        this._emitClosedFor(tr, [job.data]);   // ocorrência em mês já fechado: atualiza o resumo
+                        made = true;
+                    }
+                });
+                if (made) created++;
+            };
+            for (let i = 0; i < jobs.length; i += 8) await Promise.all(jobs.slice(i, i + 8).map(run));
         } catch (err) {
             console.warn('Recorrências: geração adiada', err);
         } finally {
@@ -919,14 +1291,17 @@ const Store = {
         const data = this._normalizeRecurring(input);
         this._validateRecurring(data);
         const ref = await this.userRef().collection('recurring').add({ ...data, skippedMonths: [], createdAt: this.ts() });
-        // a regra ainda não está em state.recurring; inclui para gerar já
-        this.state.recurring = [...this.state.recurring, { id: ref.id, ...data, skippedMonths: [] }];
+        // o listener pode já ter trazido a regra (escrita local) — só inclui se ainda não estiver, para gerar já
+        if (!this.state.recurring.some(r => r.id === ref.id)) {
+            this.state.recurring = [...this.state.recurring, { id: ref.id, ...data, skippedMonths: [] }];
+        }
         await this.generateRecurring();
         return ref.id;
     },
 
     // Editar a regra atualiza só as ocorrências AINDA PENDENTES, e só os campos que mudaram
     // (o que você ajustou à mão em outros campos é preservado). Realizadas não são tocadas.
+    // Trocar a frequência ou o dia da semana muda as datas-chave: as pendentes são recriadas.
     async updateRecurring(id, changes) {
         const old = this.state.recurring.find(r => r.id === id);
         if (!old) throw new Error('Recorrência não encontrada.');
@@ -934,16 +1309,18 @@ const Store = {
         this._validateRecurring(data);
 
         const col = this.userRef().collection('transactions');
-        const batch = db.batch();
+        const batch = this._batch();
         batch.update(this.userRef().collection('recurring').doc(id), data);
 
         const val = (o, k) => (o[k] == null ? null : o[k]);
-        const changed = (k) => val(old, k) !== val(data, k);
+        const oldFreq = this._freq(old);
+        const changed = (k) => (k === 'frequency' ? oldFreq !== data.frequency : val(old, k) !== val(data, k));
+        const restructure = changed('frequency') || changed('weekday');
         const card = data.cardId ? this.cardById(data.cardId) : null;
 
         this.state.transactions.filter(t => t.recurringId === id && t.status === 'pending').forEach(t => {
             const ref = col.doc(t.id);
-            if (data.endMonth && t.recurringMonth > data.endMonth) { batch.delete(ref); return; }
+            if (restructure || (data.endMonth && t.recurringMonth > data.endMonth)) { batch.delete(ref); return; }
             const patch = {};
             ['description', 'amount', 'category', 'expenseType'].forEach(k => { if (changed(k)) patch[k] = data[k]; });
             if (changed('accountId') || changed('cardId') || changed('paymentMethod')) {
@@ -952,9 +1329,8 @@ const Store = {
                 patch.paymentMethod = data.paymentMethod;
             }
             let date = t.date;
-            if (changed('dayOfMonth')) {
-                const [y, m] = t.recurringMonth.split('-').map(Number);
-                date = `${t.recurringMonth}-${String(Math.min(data.dayOfMonth, this._recurringLastDay(y, m - 1))).padStart(2, '0')}`;
+            if (data.frequency !== 'weekly' && (changed('dayOfMonth') || changed('yearMonth'))) {
+                date = this._dateOf(data, this._occKey(t));
                 patch.date = date;
             }
             if (card && (patch.date || changed('cardId'))) patch.invoiceMonth = this.invoiceMonthFor(card, date);
@@ -962,6 +1338,10 @@ const Store = {
             if (Object.keys(patch).length) batch.update(ref, patch);
         });
         await batch.commit();
+        // regras com datas-chave novas: as antigas pendentes saíram do estado; recria o que faltar
+        if (restructure) {
+            this.state.transactions = this.state.transactions.filter(t => !(t.recurringId === id && t.status === 'pending'));
+        }
         this.state.recurring = this.state.recurring.map(r => r.id === id ? { ...r, ...data } : r);
         await this.generateRecurring();
     },
@@ -969,7 +1349,7 @@ const Store = {
     // Exclui a regra e as ocorrências pendentes do mês atual em diante; o histórico realizado fica.
     async deleteRecurring(id) {
         const todayYm = todayISO().slice(0, 7);
-        const batch = db.batch();
+        const batch = this._batch();
         batch.delete(this.userRef().collection('recurring').doc(id));
         this.state.transactions
             .filter(t => t.recurringId === id && t.status === 'pending' && t.recurringMonth >= todayYm)
@@ -978,16 +1358,31 @@ const Store = {
     },
 
     // Baixa: marca uma conta a pagar / a receber como realizada (passa a valer no saldo)
-    async settleTransaction(id) {
+    // Pede a data REAL do pagamento/recebimento (e a conta). A data prevista original fica em `dueDate`.
+    async settleTransaction(id, opts = {}) {
         const t = this.state.transactions.find(x => x.id === id);
         if (!t) throw new Error('Lançamento não encontrado.');
         if (t.cardId || t.source) throw new Error('Compras no cartão são baixadas pagando a fatura.');
-        await this.userRef().collection('transactions').doc(id).update({ status: 'paid' });
+        // sem a opção `date` usa a data prevista; se ela veio vazia, é erro (o usuário precisa informar)
+        const date = 'date' in opts ? opts.date : t.date;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+            throw new Error(t.type === 'income' ? 'Informe a data em que recebeu.' : 'Informe a data em que pagou.');
+        }
+        const patch = { status: 'paid', date };
+        if (date !== t.date && !t.dueDate) patch.dueDate = t.date;
+        if (opts.accountId !== undefined) {
+            if (opts.accountId && !this.state.accounts.some(a => a.id === opts.accountId)) throw new Error('Conta não encontrada.');
+            patch.accountId = opts.accountId || null;
+            patch.account = null;
+        }
+        const batch = this._batch();
+        batch.update(this.userRef().collection('transactions').doc(id), patch);
+        await batch.commit();
     },
     async settleUntil(dateISO) {
         const list = this.state.transactions.filter(t => t.status === 'pending' && !t.cardId && !t.source && t.date <= dateISO);
         for (let i = 0; i < list.length; i += 400) {
-            const batch = db.batch();
+            const batch = this._batch();
             list.slice(i, i + 400).forEach(t => batch.update(this.userRef().collection('transactions').doc(t.id), { status: 'paid' }));
             await batch.commit();
         }
@@ -999,7 +1394,7 @@ const Store = {
         const r2 = (n) => Math.round(n * 100) / 100;
         const endDate = `${monthKey(year, month0)}-${String(this._recurringLastDay(year, month0)).padStart(2, '0')}`;
         const all = this.state.transactions;
-        const realized = r2(this.initialTotal() + this.cash(all).reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0));
+        const realized = r2(this.cashBalance());
 
         const pending = all.filter(t => t.status === 'pending' && !t.cardId && !t.source && t.date <= endDate)
             .sort((a, b) => a.date.localeCompare(b.date));
@@ -1020,13 +1415,49 @@ const Store = {
         return { endDate, realized, toReceive, toPay, invoicesTotal, projected: r2(realized + toReceive - toPay - invoicesTotal), pending, invoices };
     },
 
-    // ---- Importação em lote (CSV) -------------------------------------------
+    // ---- Importação: categoria sugerida e vínculo com o número da conta do banco ----------
+    _descKey(s) {
+        return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/\d+/g, ' ').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    },
+    // Sugere a categoria pela descrição, aprendendo com os lançamentos que você já categorizou
+    guessCategory(desc) {
+        const key = this._descKey(desc);
+        if (key.length < 3) return null;
+        if (this._guessSrc !== this.state.transactions) {
+            const skip = new Set(['Outros', 'Metas', 'Cofre', 'Fatura', 'Transferência']);
+            const map = {};
+            // lista já vem do mais recente para o mais antigo: vale a categoria mais recente
+            this.state.transactions.forEach(t => {
+                if (t.source || !t.category || skip.has(t.category)) return;
+                const k = this._descKey(t.description);
+                if (k.length >= 3 && !map[k]) map[k] = t.category;
+            });
+            this._guessMap = map;
+            this._guessSrc = this.state.transactions;
+        }
+        if (this._guessMap[key]) return this._guessMap[key];
+        if (key.length >= 6) {
+            for (const [k, c] of Object.entries(this._guessMap)) {
+                if (k.length >= 6 && (key.includes(k) || k.includes(key))) return c;
+            }
+        }
+        return null;
+    },
+    async rememberOfxId(collection, id, key) {
+        const list = collection === 'accounts' ? this.state.accounts : this.state.cards;
+        const item = list.find(x => x.id === id);
+        if (!item || (item.ofxIds || []).includes(key)) return;
+        await this.userRef().collection(collection).doc(id).update({ ofxIds: firebase.firestore.FieldValue.arrayUnion(key) });
+    },
+
+    // ---- Importação em lote (CSV/OFX) ---------------------------------------
     async bulkImportTransactions(list) {
         const col = this.userRef().collection('transactions');
         const chunks = [];
         for (let i = 0; i < list.length; i += 400) chunks.push(list.slice(i, i + 400));
         for (const chunk of chunks) {
-            const batch = db.batch();
+            const batch = this._batch();
             chunk.forEach(tx => {
                 batch.set(col.doc(), {
                     ...tx,

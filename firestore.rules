@@ -22,6 +22,11 @@ service cloud.firestore {
         allow create, update: if isOwner(userId) && isValidAccount();
       }
 
+      // Resumo do histórico fechado (saldo por mês/conta + contadores) — mantido pelo app
+      match /carry/{carryId} {
+        allow read, write: if isOwner(userId);
+      }
+
       // Recorrências (salário, aluguel, assinaturas…) — geram lançamentos mês a mês
       match /recurring/{recId} {
         allow read, delete: if isOwner(userId);
@@ -94,10 +99,15 @@ service cloud.firestore {
 
     function isValidRecurring() {
       let d = request.resource.data;
+      let f = d.get('frequency', 'monthly');
       return d.type in ['income', 'expense']
         && d.description is string && d.description.size() > 0
         && d.amount is number && d.amount > 0
-        && d.dayOfMonth is int && d.dayOfMonth >= 1 && d.dayOfMonth <= 31
+        && f in ['monthly', 'weekly', 'yearly']
+        && (f == 'weekly'
+              ? (d.weekday is int && d.weekday >= 0 && d.weekday <= 6)
+              : (d.dayOfMonth is int && d.dayOfMonth >= 1 && d.dayOfMonth <= 31))
+        && (f != 'yearly' || (d.yearMonth is int && d.yearMonth >= 1 && d.yearMonth <= 12))
         && d.startMonth is string
         && d.category is string;
     }

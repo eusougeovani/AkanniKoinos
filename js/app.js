@@ -3,8 +3,8 @@
    ========================================================================== */
 
 const PAGE_TITLES = {
-    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia', vault: 'Cofre', accounts: 'Contas', cards: 'Cartões', recurring: 'Recorrentes e previsão',
-    alerts: 'Alertas de gastos', reports: 'Relatórios', import: 'Importar CSV', settings: 'Configurações',
+    dashboard: 'Dashboard', transactions: 'Transações', goals: 'Metas de economia', vault: 'Cofre', accounts: 'Contas', cards: 'Cartões', recurring: 'Recorrentes e previsão', analytics: 'Análises',
+    alerts: 'Alertas de gastos', reports: 'Relatórios', import: 'Importar extrato', settings: 'Configurações',
 };
 
 const App = {
@@ -15,8 +15,11 @@ const App = {
         this.started = true;
 
         Store.init(user.uid);
+        A11y.init();
+        Store.focusPeriod(Store.state.selectedYear);
         this.setupSidebar();
         this.setupNav();
+        this.setupBottomNav();
         this.setupPeriodSelector();
         this.setupProfileChip(user);
         this.setupTheme();
@@ -27,11 +30,15 @@ const App = {
         Accounts.init();
         Cards.init();
         Recurring.init();
+        Analytics.init();
         Alerts.init();
         Reports.init();
         CsvImport.init();
 
-        Store.subscribe((state) => this.renderAll(state));
+        Store.subscribe((state) => {
+            $('#syncBanner').classList.toggle('hidden-block', !Store._carryBusy);
+            this.renderAll(state);
+        });
 
         // primeira renderização assim que os dados chegarem (mesmo vazios)
         setTimeout(() => {
@@ -49,6 +56,7 @@ const App = {
         Accounts.render();
         Cards.render();
         Recurring.render();
+        Analytics.render();
         Alerts.render();
         this.renderSettings(state);
     },
@@ -73,14 +81,46 @@ const App = {
             item.addEventListener('click', (e) => {
                 e.preventDefault();
                 const view = item.dataset.view;
-                $$('.nav-item').forEach(n => n.classList.remove('active'));
+                $$('.nav-item').forEach(n => { n.classList.remove('active'); n.removeAttribute('aria-current'); });
                 item.classList.add('active');
+                item.setAttribute('aria-current', 'page');
                 $$('.view').forEach(v => v.classList.remove('active'));
                 $(`#view-${view}`).classList.add('active');
-                $('#pageTitle').textContent = PAGE_TITLES[view] || 'Akanni Koinos';
+                const title = PAGE_TITLES[view] || 'Akanni Koinos';
+                $('#pageTitle').textContent = title;
+                document.title = `${title} | KOINOS`;
                 $('#appShell').classList.remove('mobile-open');
+                this.syncBottomNav(view);
+                // leitores de tela e teclado: o foco vai para o título da nova tela
+                const heading = $('#pageTitle');
+                heading.setAttribute('tabindex', '-1');
+                heading.focus({ preventScroll: true });
+                window.scrollTo(0, 0);
             });
         });
+    },
+
+    // Menu inferior do celular: atalhos para as telas mais usadas + botão "+" + "Mais" (abre o menu completo)
+    setupBottomNav() {
+        $$('#bottomNav [data-go]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const item = $(`.sidebar .nav-item[data-view="${btn.dataset.go}"]`);
+                if (item) item.click();
+            });
+        });
+        $('#fabNewTx').addEventListener('click', () => Transactions.openModal());
+        $('#bnMore').addEventListener('click', () => $('#appShell').classList.toggle('mobile-open'));
+        const active = $('.nav-item.active');
+        this.syncBottomNav(active ? active.dataset.view : 'dashboard');
+    },
+    syncBottomNav(view) {
+        let inBar = false;
+        $$('#bottomNav [data-go]').forEach(btn => {
+            const on = btn.dataset.go === view;
+            if (on) { btn.setAttribute('aria-current', 'page'); inBar = true; } else btn.removeAttribute('aria-current');
+        });
+        // telas que não estão na barra ficam sob "Mais"
+        if (inBar) $('#bnMore').removeAttribute('aria-current'); else $('#bnMore').setAttribute('aria-current', 'page');
     },
 
     // ---- Seletor de mês/ano ----------------------------------------------
@@ -102,6 +142,7 @@ const App = {
         const apply = () => {
             Store.state.selectedMonth = parseInt(monthSel.value, 10);
             Store.state.selectedYear = parseInt(yearSel.value, 10);
+            Store.focusPeriod(Store.state.selectedYear);
             this.renderAll(Store.state);
         };
         monthSel.addEventListener('change', apply);
@@ -112,6 +153,7 @@ const App = {
             if (m < 0) { m = 11; y -= 1; }
             Store.state.selectedMonth = m; Store.state.selectedYear = y;
             monthSel.value = m; yearSel.value = y;
+            Store.focusPeriod(y);
             this.renderAll(Store.state);
         });
         $('#nextMonthBtn').addEventListener('click', () => {
@@ -119,6 +161,7 @@ const App = {
             if (m > 11) { m = 0; y += 1; }
             Store.state.selectedMonth = m; Store.state.selectedYear = y;
             monthSel.value = m; yearSel.value = y;
+            Store.focusPeriod(y);
             this.renderAll(Store.state);
         });
     },
@@ -158,10 +201,13 @@ const App = {
             else document.documentElement.removeAttribute('data-theme');
             try { localStorage.setItem('koinos-theme', theme); } catch (e) { /* localStorage indisponível — segue só com Firestore */ }
             $('#themeSwitch').setAttribute('aria-checked', theme === 'light' ? 'true' : 'false');
+            const meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', theme === 'light' ? '#F4F6F8' : '#0A0E13');
         };
 
         // Sincroniza o switch assim que o perfil chega do Firestore (pode divergir do localStorage local)
         Store.subscribe((state) => {
+            if (!state.profile.theme) return; // nunca escolheu: mantém o tema do aparelho
             const wantsLight = state.profile.theme === 'light';
             const isLightNow = document.documentElement.getAttribute('data-theme') === 'light';
             if (wantsLight !== isLightNow) applyTheme(wantsLight ? 'light' : 'dark');

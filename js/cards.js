@@ -82,17 +82,28 @@ const Cards = {
         if (!card) return;
         this.selectedCardId = id;
         this.selectedMonth = Store.currentInvoiceMonth(card);
+        this.focusInvoice();
         $('#cardListLevel').classList.add('hidden-block');
         $('#cardDetailLevel').classList.remove('hidden-block');
         this.renderDetail();
     },
+    // Fatura antiga: carrega as compras (mês anterior e do mês) e os pagamentos (até 2 meses depois)
+    focusInvoice() {
+        const ym = this.selectedMonth;
+        const first = Store.addMonths(ym, -1) + '-01';
+        const lastYm = Store.addMonths(ym, 2);
+        const [y, m] = lastYm.split('-').map(Number);
+        Store.focusRange('cards', first, `${lastYm}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`);
+    },
     backToList() {
+        Store.focusRange('cards', null);
         this.selectedCardId = null;
         $('#cardDetailLevel').classList.add('hidden-block');
         $('#cardListLevel').classList.remove('hidden-block');
     },
     moveMonth(delta) {
         this.selectedMonth = Store.addMonths(this.selectedMonth, delta);
+        this.focusInvoice();
         this.renderDetail();
     },
 

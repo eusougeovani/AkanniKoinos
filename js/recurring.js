@@ -32,6 +32,7 @@ const Recurring = {
         $('#recToggleBtn').addEventListener('click', () => this.toggleActive());
         $('#recDeleteBtn').addEventListener('click', () => this.remove());
         $('#recType').addEventListener('change', () => this.applyTypeUI());
+        $('#recFreq').addEventListener('change', () => this.applyFreqUI());
         $('#recCard').addEventListener('change', () => this.applyTypeUI());
     },
 
@@ -61,7 +62,7 @@ const Recurring = {
     async settleAll() {
         const n = Store.state.transactions.filter(t => t.status === 'pending' && !t.cardId && !t.source && t.date <= todayISO()).length;
         if (n === 0) { toast('Nada pendente com data até hoje.'); return; }
-        if (!confirm(`Dar baixa em ${n} lançamento${n === 1 ? '' : 's'} pendente${n === 1 ? '' : 's'} com data até hoje? Eles passam a valer no saldo das contas.`)) return;
+        if (!confirm(`Dar baixa em ${n} lançamento${n === 1 ? '' : 's'} pendente${n === 1 ? '' : 's'} com data até hoje, usando a data prevista de cada um? Eles passam a valer no saldo das contas. (Para informar a data real de um lançamento, use o ✓ dele.)`)) return;
         try {
             const done = await Store.settleUntil(todayISO());
             toast(`${done} baixa${done === 1 ? '' : 's'} registrada${done === 1 ? '' : 's'}.`);
@@ -72,6 +73,28 @@ const Recurring = {
     },
 
     // ---- Criar / editar regra ---------------------------------------------------
+    applyFreqUI() {
+        const f = $('#recFreq').value;
+        $('#recWeekdayGroup').classList.toggle('hidden-block', f !== 'weekly');
+        $('#recYearMonthGroup').classList.toggle('hidden-block', f !== 'yearly');
+        $('#recDayGroup').classList.toggle('hidden-block', f === 'weekly');
+    },
+
+    WEEKDAYS: ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'],
+    MONTHS: ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'],
+    // "Todo dia 5" · "Toda segunda" · "Todo ano em 15 de março"
+    whenText(r) {
+        const f = r.frequency || 'monthly';
+        if (f === 'weekly') return `Toda ${this.WEEKDAYS[r.weekday]}`;
+        if (f === 'yearly') return `Todo ano em ${r.dayOfMonth} de ${this.MONTHS[(r.yearMonth || 1) - 1]}`;
+        return `Todo dia ${r.dayOfMonth}`;
+    },
+    // Valor equivalente por mês (para os totais): semanal ≈ 52/12 vezes; anual ÷ 12
+    monthlyEquivalent(r) {
+        const f = r.frequency || 'monthly';
+        return f === 'weekly' ? r.amount * 52 / 12 : f === 'yearly' ? r.amount / 12 : r.amount;
+    },
+
     applyTypeUI() {
         const expense = $('#recType').value === 'expense';
         const card = expense && !!$('#recCard').value;
@@ -93,7 +116,10 @@ const Recurring = {
         $('#recType').value = r ? r.type : 'expense';
         $('#recDesc').value = r ? r.description : '';
         $('#recAmount').value = r ? r.amount : '';
-        $('#recDay').value = r ? r.dayOfMonth : '';
+        $('#recFreq').value = r ? (r.frequency || 'monthly') : 'monthly';
+        $('#recWeekday').value = r && r.weekday != null ? r.weekday : '1';
+        $('#recYearMonth').value = r && r.yearMonth ? r.yearMonth : String(new Date().getMonth() + 1);
+        $('#recDay').value = r && r.dayOfMonth ? r.dayOfMonth : '';
         $('#recCategory').innerHTML = catList.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
         if (r) $('#recCategory').value = r.category;
         $('#recAccount').innerHTML = Store.accountOptionsHtml(r ? (r.accountId || '') : '', 'Sem conta específica');
@@ -109,6 +135,7 @@ const Recurring = {
         $('#recToggleBtn').textContent = r && r.active === false ? 'Retomar' : 'Pausar';
         $('#recDeleteBtn').classList.toggle('hidden-block', !r);
         this.applyTypeUI();
+        this.applyFreqUI();
         $('#recModalOverlay').classList.add('show');
     },
     closeModal() {
@@ -121,7 +148,10 @@ const Recurring = {
             type: $('#recType').value,
             description: $('#recDesc').value,
             amount: parseFloat($('#recAmount').value),
+            frequency: $('#recFreq').value,
             dayOfMonth: parseInt($('#recDay').value, 10),
+            weekday: parseInt($('#recWeekday').value, 10),
+            yearMonth: parseInt($('#recYearMonth').value, 10),
             category: $('#recCategory').value,
             accountId: $('#recAccount').value || null,
             cardId: $('#recCard').value || null,
@@ -187,8 +217,8 @@ const Recurring = {
         const isLive = (r) => r.active !== false && (!r.endMonth || r.endMonth >= nowYm);
 
         // Totais mensais das regras ativas
-        const income = rules.filter(r => isLive(r) && r.type === 'income').reduce((s, r) => s + r.amount, 0);
-        const expense = rules.filter(r => isLive(r) && r.type === 'expense').reduce((s, r) => s + r.amount, 0);
+        const income = rules.filter(r => isLive(r) && r.type === 'income').reduce((s, r) => s + this.monthlyEquivalent(r), 0);
+        const expense = rules.filter(r => isLive(r) && r.type === 'expense').reduce((s, r) => s + this.monthlyEquivalent(r), 0);
         const net = income - expense;
         $('#recIncomeTotal').textContent = formatBRL(income);
         $('#recExpenseTotal').textContent = formatBRL(expense);
@@ -274,7 +304,7 @@ const Recurring = {
         <tr style="${isLive(r) ? '' : 'opacity:.6;'}">
           <td><strong>${escapeHtml(r.description)}</strong><div style="font-size:12px; color:var(--text-tertiary)">${escapeHtml(r.category)} · ${period}</div></td>
           <td>${r.type === 'income' ? 'Receita' : 'Despesa'}</td>
-          <td>Todo dia ${r.dayOfMonth}</td>
+          <td>${this.whenText(r)}</td>
           <td>${escapeHtml(dest)}</td>
           <td class="amount-cell num ${r.type}">${r.type === 'income' ? '+' : '-'} ${formatBRL(r.amount)}</td>
           <td><span class="pill ${status[1]}">${status[0]}</span></td>

@@ -4,8 +4,8 @@
 
 const Reports = {
     init() {
-        $('#exportMonthBtn').addEventListener('click', () => this.exportMonth());
-        $('#exportYearBtn').addEventListener('click', () => this.exportYear());
+        $('#exportMonthBtn').addEventListener('click', () => this.safely(() => this.exportMonth()));
+        $('#exportYearBtn').addEventListener('click', () => this.safely(() => this.exportYear()));
     },
 
     monthName(m) {
@@ -27,11 +27,17 @@ const Reports = {
         doc.setTextColor(0, 0, 0);
     },
 
-    exportMonth() {
+    async safely(fn) {
+        try { await fn(); } catch (err) { console.error(err); toast('Não foi possível gerar o PDF.', 'error'); }
+    },
+
+    async exportMonth() {
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
         const y = Store.state.selectedYear, m = Store.state.selectedMonth;
-        const tx = Store.transactionsForMonth(y, m).sort((a, b) => a.date.localeCompare(b.date));
+        const key = monthKey(y, m);
+        const last = new Date(y, m + 1, 0).getDate();
+        const tx = (await Store.rangeTransactions(`${key}-01`, `${key}-${String(last).padStart(2, '0')}`)).sort((a, b) => a.date.localeCompare(b.date));
 
         this.addHeader(doc, `Extrato — ${this.monthName(m)} de ${y}`, `Gerado em ${new Date().toLocaleDateString('pt-BR')}`);
 
@@ -73,11 +79,11 @@ const Reports = {
         toast('PDF do mês gerado.');
     },
 
-    exportYear() {
+    async exportYear() {
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
         const y = Store.state.selectedYear;
-        const tx = Store.transactionsForYear(y);
+        const tx = await Store.rangeTransactions(`${y}-01-01`, `${y}-12-31`);
 
         this.addHeader(doc, `Extrato anual — ${y}`, `Gerado em ${new Date().toLocaleDateString('pt-BR')}`);
 

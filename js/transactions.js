@@ -5,8 +5,15 @@
 const Transactions = {
     filters: { search: '', type: 'all', category: '', method: '', status: '', account: '' },
     editingId: null,
+    PAGE_SIZE: 100,
+    pageLimit: 100,
 
     init() {
+        $('#txMoreBtn').addEventListener('click', () => { this.pageLimit += this.PAGE_SIZE; this.render(); });
+        $('#settleModalClose').addEventListener('click', () => this.closeSettle());
+        $('#settleCancelBtn').addEventListener('click', () => this.closeSettle());
+        $('#settleModalOverlay').addEventListener('click', (e) => { if (e.target.id === 'settleModalOverlay') this.closeSettle(); });
+        $('#settleSaveBtn').addEventListener('click', () => this.saveSettle());
         $('#newTxBtn').addEventListener('click', () => this.openModal());
         $('#txModalClose').addEventListener('click', () => this.closeModal());
         $('#txCancelBtn').addEventListener('click', () => this.closeModal());
@@ -115,13 +122,41 @@ const Transactions = {
         this.applyMethodUI();
     },
 
-    async settle(id) {
+    // Dar baixa: pergunta a data REAL do pagamento/recebimento (e a conta) antes de efetivar
+    settle(id) {
+        const t = Store.state.transactions.find(x => x.id === id);
+        if (!t) return;
+        this.settleId = id;
+        const income = t.type === 'income';
+        $('#settleTitle').textContent = income ? 'Marcar como recebido' : 'Marcar como pago';
+        $('#settleDateLabel').textContent = income ? 'Data em que recebeu' : 'Data em que pagou';
+        $('#settleInfo').textContent = `${t.description} · ${formatBRL(t.amount)} · previsto para ${formatDateBR(t.date)}`;
+        const acc = Store.accountIdOf(t) || '';
+        $('#settleAccount').innerHTML = Store.accountOptionsHtml(acc, 'Sem conta específica');
+        $('#settleAccount').value = acc;
+        $('#settleDate').value = todayISO();
+        $('#settleModalOverlay').classList.add('show');
+    },
+    closeSettle() {
+        $('#settleModalOverlay').classList.remove('show');
+        this.settleId = null;
+    },
+    async saveSettle() {
+        if (!this.settleId) return;
+        const btn = $('#settleSaveBtn');
+        setButtonLoading(btn, true, 'Salvando…');
         try {
-            await Store.settleTransaction(id);
+            await Store.settleTransaction(this.settleId, {
+                date: $('#settleDate').value,
+                accountId: $('#settleAccount').value || null,
+            });
             toast('Baixa registrada — o saldo foi atualizado.');
+            this.closeSettle();
         } catch (err) {
             console.error(err);
             toast(err && !err.code && err.message ? err.message : 'Erro ao dar baixa.', 'error');
+        } finally {
+            setButtonLoading(btn, false);
         }
     },
 
@@ -305,11 +340,16 @@ const Transactions = {
     render() {
         this.populateCategorySelects();
         this.populateAccountSelects();
-        const list = this.filteredList();
+        // Paginação: o mês já vem do servidor por demanda; aqui mostramos 100 por vez
+        const full = this.filteredList();
+        const pageKey = JSON.stringify([this.filters, Store.state.selectedYear, Store.state.selectedMonth]);
+        if (pageKey !== this._pageKey) { this._pageKey = pageKey; this.pageLimit = this.PAGE_SIZE; }
+        const list = full.slice(0, this.pageLimit);
         const tbody = $('#txTableBody');
 
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:40px; color:var(--text-tertiary)">Nenhuma transação encontrada para este período/filtro.</td></tr>`;
+            const msg = Store.isLoadingRange() ? 'Carregando este período…' : 'Nenhuma transação encontrada para este período/filtro.';
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:40px; color:var(--text-tertiary)">${msg}</td></tr>`;
         } else {
             tbody.innerHTML = list.map(t => {
                 const installTag = t.installments && t.installments.total > 1
@@ -347,6 +387,9 @@ const Transactions = {
             }).join('');
         }
 
-        $('#txCount').textContent = `${list.length} transaç${list.length === 1 ? 'ão' : 'ões'}`;
+        $('#txCount').textContent = list.length < full.length
+            ? `Mostrando ${list.length} de ${full.length} transações`
+            : `${full.length} transaç${full.length === 1 ? 'ão' : 'ões'}`;
+        $('#txMoreBtn').classList.toggle('hidden-block', list.length >= full.length);
     },
 };

@@ -13,7 +13,7 @@
    - Ao publicar mudanças, incremente CACHE_NAME para limpar o cache antigo.
    ========================================================================== */
 
-const CACHE_NAME = 'akanni-koinos-v6';
+const CACHE_NAME = 'akanni-koinos-v9';
 
 // URLs finais (já sem redirect): com cleanUrls a página do app é /app, não /app.html
 const APP_SHELL = [
@@ -23,6 +23,7 @@ const APP_SHELL = [
     '/css/style.css',
     '/js/firebase-config.js',
     '/js/utils.js',
+    '/js/a11y.js',
     '/js/auth.js',
     '/js/store.js',
     '/js/charts.js',
@@ -30,11 +31,13 @@ const APP_SHELL = [
     '/js/transactions.js',
     '/js/goals.js',
     '/js/vault.js',
+    '/js/analytics.js',
     '/js/accounts.js',
     '/js/cards.js',
     '/js/recurring.js',
     '/js/alerts.js',
     '/js/reports.js',
+    '/js/ofx.js',
     '/js/csv-import.js',
     '/js/app.js',
     '/img/favicon.svg',
@@ -108,7 +111,7 @@ self.addEventListener('fetch', (event) => {
                     return res;
                 })
                 .catch(() => cached);
-            if (cached) event.waitUntil(network.catch(() => {}));
+            if (cached) event.waitUntil(network.catch(() => { }));
             return cached || network;
         })
     );
