@@ -208,15 +208,17 @@
                 <div class="topbar-right">
                     <div class="topbar-controls" id="topbarControls">
                         <div class="period-select">
-                            <button id="prevMonthBtn" title="Mês anterior">
+                            <button id="prevMonthBtn" type="button" title="Mês anterior" aria-label="Mês anterior">
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M15 18l-6-6 6-6" />
                                 </svg>
+                                <span class="pbtn-label" aria-hidden="true">Anterior</span>
                             </button>
                             <select id="monthSelect"></select>
                             <select id="yearSelect"></select>
-                            <button id="nextMonthBtn" title="Próximo mês">
+                            <button id="nextMonthBtn" type="button" title="Próximo mês" aria-label="Próximo mês">
+                                <span class="pbtn-label" aria-hidden="true">Próximo</span>
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M9 18l6-6-6-6" />

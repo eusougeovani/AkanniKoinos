@@ -2758,3 +2758,157 @@ tbody tr:hover td {
         padding: 20px;
     }
 }
+
+/* ==========================================================================
+   CORREÇÃO — painel do topo (período + sair) no celular
+   O painel era posicionado em relação ao contêiner do avatar (≈45px de largura) e ficava
+   espremido/fora da tela. Agora ocupa a largura da tela, com o seletor de período em grade.
+   ========================================================================== */
+@media (max-width: 720px) {
+    .topbar-controls {
+        position: fixed;
+        top: calc(56px + var(--safe-t) + 6px);
+        left: 12px;
+        right: 12px;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        max-height: calc(100vh - 56px - var(--safe-t) - var(--bottom-nav-h) - var(--safe-b) - 28px);
+        max-height: calc(100dvh - 56px - var(--safe-t) - var(--bottom-nav-h) - var(--safe-b) - 28px);
+        overflow-y: auto;
+        z-index: 80;
+        padding: 14px;
+    }
+
+    /* mês | ano em cima; ‹ anterior | próximo › embaixo — tudo com 44px de altura */
+    .topbar-controls .period-select {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        width: 100%;
+        padding: 10px;
+    }
+
+    .topbar-controls .period-select select {
+        width: 100%;
+        min-width: 0;
+        padding: 0 12px;
+        background: var(--bg-surface-3);
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        color: var(--text-primary);
+    }
+
+    #monthSelect {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    #yearSelect {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    #prevMonthBtn {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    #nextMonthBtn {
+        grid-column: 2;
+        grid-row: 2;
+    }
+
+    .topbar-controls .period-select button {
+        width: 100%;
+        min-height: var(--tap);
+        justify-content: center;
+        align-items: center;
+        background: var(--bg-surface-3);
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+    }
+
+    .topbar-controls .icon-btn {
+        min-height: var(--tap);
+    }
+
+    .profile-chip {
+        min-height: var(--tap);
+    }
+}
+
+/* ---- telas estreitas (≤ 360px): nada pode alargar a página ---- */
+@media (max-width: 720px) {
+
+    .grid-2>*,
+    .grid-3>*,
+    .stat-grid>*,
+    .goal-grid>*,
+    .card,
+    .chart-wrap {
+        min-width: 0;
+    }
+
+    canvas {
+        max-width: 100%;
+    }
+
+    .bottom-nav {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) 68px repeat(2, minmax(0, 1fr));
+    }
+
+    .bn-item {
+        min-width: 0;
+    }
+
+    .bn-item span {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 359px) {
+    .bn-item {
+        font-size: 10px;
+    }
+}
+
+/* rótulos "Anterior / Próximo" só aparecem no painel do celular (no desktop os botões são só ícone) */
+.pbtn-label {
+    display: none;
+}
+
+@media (max-width: 720px) {
+    .topbar-controls .pbtn-label {
+        display: inline;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text-primary);
+    }
+
+    .topbar-controls .period-select button {
+        gap: 6px;
+    }
+
+    /* filtros da lista de transações: busca e abas em linha cheia, seletores em 2 colunas */
+    #view-transactions .toolbar {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+    }
+
+    #view-transactions .toolbar .search-box,
+    #view-transactions .toolbar .chip-toggle,
+    #view-transactions .toolbar #txFilterInfo {
+        grid-column: 1 / -1;
+        min-width: 0;
+    }
+
+    #view-transactions .toolbar .filter-select {
+        width: 100%;
+        min-width: 0;
+    }
+}
